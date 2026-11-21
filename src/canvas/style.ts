@@ -33,3 +33,31 @@ const namedColor = (item: Styled, key: string): string | undefined =>
 export const outlineColor = (item: Styled): string | undefined => namedColor(item, 'outlineColor');
 
 export const textColor = (item: Styled): string | undefined => namedColor(item, 'textColor');
+
+export const STROKE_WEIGHTS = [1, 2, 3] as const;
+export const MID_STROKE = 2;
+export const DASHES = ['solid', 'dashed', 'dotted'] as const;
+export { ALIGNS, FONT_ROLES };
+
+export function strokeWeight(item: Styled): number {
+  const weight = item.strokeWidth;
+
+  return typeof weight === 'number' && STROKE_WEIGHTS.includes(weight as 1) ? weight : MID_STROKE;
+}
+
+export const dash = (item: Styled): (typeof DASHES)[number] =>
+  DASHES.includes(item.lineStyle as 'solid') ? (item.lineStyle as (typeof DASHES)[number]) : 'solid';
+
+export function withKey<T extends Styled>(item: T, key: string, value: unknown, unset: unknown): T {
+  const { [key]: _removed, ...rest } = item;
+
+  return (value === unset || value === undefined || value === '' ? rest : { ...rest, [key]: value }) as T;
+}
+
+// Each default is written as no key, as core's style setters do.
+export const withStrokeWidth = <T extends Styled>(item: T, weight: number): T => withKey(item, 'strokeWidth', weight, MID_STROKE);
+export const withOutlineColor = <T extends Styled>(item: T, color: string | undefined): T => withKey(item, 'outlineColor', color, undefined);
+export const withTextColor = <T extends Styled>(item: T, color: string | undefined): T => withKey(item, 'textColor', color, undefined);
+export const withFontRole = <T extends Styled>(item: T, role: number): T => withKey(item, 'font', FONT_ROLES[role], FONT_ROLES[0]);
+export const withAlign = <T extends Styled>(item: T, align: TextAlign): T => withKey(item, 'textAlign', align, 'left');
+export const withDash = <T extends Styled>(item: T, line: string): T => withKey(item, 'lineStyle', line, 'solid');

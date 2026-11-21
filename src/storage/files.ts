@@ -63,3 +63,10 @@ export async function listFileNames(folder: FileSystemDirectoryHandle): Promise<
 
   return names.sort();
 }
+
+export async function removeFile(root: FileSystemDirectoryHandle, path: string): Promise<void> {
+  const { folders, name } = splitPath(path);
+  const folder = await folderAt(root, folders, false);
+
+  await folder?.removeEntry(name);
+}

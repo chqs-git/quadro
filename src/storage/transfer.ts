@@ -11,6 +11,8 @@ export interface ImportReport {
 
 const FONT = /\.(ttf|otf|woff2?)$/i;
 
+export const isFontFile = (name: string): boolean => FONT.test(name);
+
 function referencedPaths(canvas: Canvas): string[] {
   const theme = canvas.theme as { fonts?: unknown } | undefined;
   const fonts = Array.isArray(theme?.fonts) ? theme.fonts.filter((font): font is string => typeof font === 'string') : [];
@@ -88,4 +90,21 @@ export async function exportBoard(root: FileSystemDirectoryHandle, id: string): 
 
   link.click();
   setTimeout(() => URL.revokeObjectURL(link.href));
+}
+
+// Into `images/` or `fonts/`, never over a file already there: `x.png` lands as `x-1.png` beside it.
+export async function uploadFile(root: FileSystemDirectoryHandle, file: File): Promise<string> {
+  const folder = isImage(file.name) ? 'images' : isFontFile(file.name) ? 'fonts' : null;
+  if (!isSpaceId(file.name)) throw new Error(`${file.name} is not a usable name`);
+  if (!folder) throw new Error(`${file.name} is neither an image nor a font`);
+
+  for (let attempt = 0; ; attempt++) {
+    const path = `${folder}/${nthName(file.name, attempt)}`;
+
+    if (!(await fileExists(root, path))) {
+      await writeFile(root, path, file);
+
+      return path;
+    }
+  }
 }
