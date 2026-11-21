@@ -20,39 +20,39 @@
 </script>
 
 <main class="choose">
-  <h1>quadro</h1>
-  <p class="tagline">open sandbox board app</p>
+  <h1>Quadro</h1>
   {#if reconnect}
     <button onclick={() => choose(() => reconnectFolder(reconnect))}>Reconnect {reconnect.name}</button>
   {/if}
   {#if canPickFolder()}
-    <button onclick={() => choose(pickFolder)}>Open a folder (~/extboard)</button>
+    <button onclick={() => choose(pickFolder)}>Open a folder</button>
   {:else}
-    <p>This browser cannot open a folder, so boards live in its private storage.</p>
+    <p class="muted">This browser cannot open a folder, so boards live in its private storage.</p>
   {/if}
   <button onclick={() => choose(openBrowserStorage)}>Use browser storage</button>
   {#if message}<p class="message">{message}</p>{/if}
 </main>
 
 <style>
-  .tagline {
-    margin: 0;
-    font-size: 12px;
-    opacity: 0.6;
-  }
   .choose {
     display: flex;
     flex-direction: column;
     align-items: flex-start;
-    gap: 12px;
+    gap: var(--space-3);
     max-width: 520px;
-    padding: 16px;
+    padding: var(--space-6);
   }
   h1 {
+    margin: 0 0 var(--space-3);
+    font-size: var(--text-l);
+  }
+  p {
     margin: 0;
-    font-size: 22px;
+  }
+  .muted {
+    color: var(--muted);
   }
   .message {
-    color: #e0af68;
+    color: var(--warn);
   }
 </style>

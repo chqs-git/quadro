@@ -1,68 +1,212 @@
 <script lang="ts">
+  import { crumbs, shownName } from '../start/spaces.ts';
+  import { fly, scale } from 'svelte/transition';
+  import Icon from './Icon.svelte';
   import type { BoardSession, SaveStatus } from './session.svelte.ts';
 
   interface Props {
     session: BoardSession;
-    onclose: () => void;
-    onaddnode: () => void;
-    onaddgroup: () => void;
+    path: string[];
+    agents: boolean;
+    onopenboard: (id: string) => void;
+    onboards: () => void;
+    ondownload: () => void;
+    onimport: (files: File[]) => void;
   }
 
-  let { session, onclose, onaddnode, onaddgroup }: Props = $props();
+  let { session, path, agents, onopenboard, onboards, ondownload, onimport }: Props = $props();
 
+  type Popup = 'page' | 'agents';
+
+  // A saved board says nothing: the dot is enough.
   const STATUS_TEXT: Record<SaveStatus, string> = {
-    saved: 'saved',
+    saved: '',
     pending: 'unsaved',
     saving: 'saving…',
     conflict: 'conflict',
     failed: 'save failed',
   };
+
+  let popup: Popup | null = $state(null);
+  let picker: HTMLInputElement | undefined = $state();
+
+  // Until the path lands, it is the board alone.
+  const trail = $derived(path.at(-1) === session.id ? path : [session.id]);
+
+  const toggle = (which: Popup): void => {
+    popup = popup === which ? null : which;
+  };
+
+  function closeOnPressAway(event: PointerEvent): void {
+    if (popup && !(event.target instanceof Element && event.target.closest('.popup, .opener'))) popup = null;
+  }
+
+  function choose(run: () => void): void {
+    popup = null;
+    run();
+  }
 </script>
 
-<nav class="toolbar">
-  <button onclick={onclose} title="Up to the parent board, or all boards">←</button>
-  <strong>{session.id}</strong>
-  <button onclick={() => session.undo()} title="Undo (⌘Z)">↶</button>
-  <button onclick={() => session.redo()} title="Redo (⇧⌘Z)">↷</button>
-  <button onclick={onaddnode}>+ node</button>
-  <button onclick={onaddgroup} title="Groups the selection, if any">+ group</button>
-  <span class="status {session.status}" title={session.error}>{STATUS_TEXT[session.status]}</span>
+<svelte:window onpointerdowncapture={closeOnPressAway} />
+
+<nav class="title">
+  <button class="chrome-icon-button opener" class:on={popup === 'page'} title="Page" onclick={() => toggle('page')}><Icon name="grip" /></button>
+  {#each crumbs(trail.length) as at, step (step)}
+    {#if step > 0}<span class="dim">&gt;</span>{/if}
+    {#if at === null}
+      <span class="dim">...</span>
+    {:else if at === trail.length - 1}
+      <strong>{shownName(trail, at)}</strong>
+    {:else}
+      <button class="crumb" onclick={() => onopenboard(trail[at])}>{shownName(trail, at)}</button>
+    {/if}
+  {/each}
+  <span class="tools">
+    <button class="chrome-icon-button" onclick={() => session.undo()} title="Undo (⌘Z)"><Icon name="undo" /></button>
+    <button class="chrome-icon-button" onclick={() => session.redo()} title="Redo (⇧⌘Z)"><Icon name="redo" /></button>
+    <span class="status {session.status}" title={session.error ?? STATUS_TEXT[session.status]}>
+      <span class="dot"></span>{STATUS_TEXT[session.status]}
+    </span>
+  </span>
 </nav>
 
+<nav class="chip">
+  {#if agents}
+    <button class="chrome-icon-button opener" class:on={popup === 'agents'} title="Edit with AI agents" onclick={() => toggle('agents')}><Icon name="agent" /></button>
+  {/if}
+  <button class="chrome-icon-button" onclick={onboards}><Icon name="boards" />Boards</button>
+</nav>
+
+{#if popup === 'page'}
+  <div class="chrome-menu popup page" transition:fly={{ y: -6, duration: 150 }}>
+    <button class="chrome-row" onclick={() => choose(ondownload)}>Download</button>
+    <button class="chrome-row" onclick={() => choose(() => picker?.click())}>Import</button>
+  </div>
+{:else if popup === 'agents'}
+  <div class="chrome-menu popup agents" transition:fly={{ y: -6, duration: 150 }}>
+    <p>
+      Each board is a .canvas file in the folder you picked: plain JSON that Claude Code, Codex or any agent that edits
+      files can change.
+    </p>
+    <p>Open a terminal in that folder and ask in plain words:</p>
+    <code class="mono">claude "add a card for Day 3 to {session.id}.canvas"</code>
+    <p>
+      The open board reloads by itself when its file changes. Let the agent finish before you edit: two saves at the same
+      moment and one is lost.
+    </p>
+  </div>
+{/if}
+
+<input
+  bind:this={picker}
+  class="hidden"
+  type="file"
+  multiple
+  onchange={(event) => {
+    onimport([...(event.currentTarget.files ?? [])]);
+    event.currentTarget.value = '';
+  }}
+/>
+
 <style>
-  .toolbar {
+  .title,
+  .chip {
     position: absolute;
-    top: 8px;
-    left: 8px;
-    z-index: 10;
+    top: var(--space-3);
+    z-index: 16;
     display: flex;
     align-items: center;
-    gap: 6px;
-    padding: 6px 8px;
-    border: 1px solid var(--slot-2);
-    border-radius: 6px;
-    background: color-mix(in srgb, var(--slot-0) 90%, transparent);
-    color: var(--slot-4);
-    font-size: 12px;
+    gap: var(--space-1);
+    padding: var(--space-1);
+    border: 1px solid var(--edge);
+    border-radius: var(--radius);
+    background: var(--surface);
+    color: var(--fg);
+    box-shadow: var(--shadow);
   }
-  button {
-    padding: 3px 8px;
-    border: 1px solid var(--slot-2);
-    border-radius: 4px;
-    background: var(--slot-0);
+  .title {
+    left: var(--space-3);
+    max-width: calc(100% - 160px);
+  }
+  .chip {
+    right: var(--space-3);
+  }
+  .tools {
+    display: flex;
+    align-items: center;
+    gap: var(--space-1);
+    margin-left: var(--space-3);
+  }
+  .crumb {
+    padding: var(--space-1) var(--space-2);
+    border: none;
+    border-radius: var(--radius-s);
+    background: none;
     color: inherit;
     font: inherit;
     cursor: pointer;
   }
-  button:hover {
-    border-color: var(--slot-1);
+  .crumb:hover {
+    background: var(--hover);
+  }
+  .dim,
+  .status {
+    color: var(--muted);
   }
   .status {
-    opacity: 0.7;
+    display: flex;
+    align-items: center;
+    gap: var(--space-2);
+    padding: 0 var(--space-2);
+    font-size: var(--text-s);
+  }
+  .dot {
+    width: 6px;
+    height: 6px;
+    border-radius: 50%;
+    background: var(--muted);
+    transition: background var(--slow) var(--ease);
+  }
+  .status.saving .dot {
+    background: var(--accent);
+    animation: pulse 0.8s ease-in-out infinite;
+  }
+  .status.pending .dot,
+  .status.conflict .dot,
+  .status.failed .dot {
+    background: var(--warn);
   }
   .status.conflict,
   .status.failed {
-    color: var(--slot-3);
-    opacity: 1;
+    color: var(--warn);
+  }
+  .popup {
+    position: absolute;
+    top: 52px;
+  }
+  .page {
+    left: var(--space-3);
+  }
+  .agents {
+    right: var(--space-3);
+    gap: var(--space-3);
+    width: 320px;
+    padding: var(--space-4);
+    box-sizing: border-box;
+  }
+  .agents p {
+    margin: 0;
+    color: var(--muted);
+    font-size: var(--text-s);
+  }
+  .agents code {
+    padding: var(--space-2);
+    border-radius: var(--radius-s);
+    background: var(--field);
+    color: var(--fg);
+    font-size: var(--text-s);
+  }
+  .hidden {
+    display: none;
   }
 </style>

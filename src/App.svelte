@@ -40,7 +40,7 @@
 <svelte:window onhashchange={() => (boardId = boardFromHash())} />
 
 {#if app.state === 'restoring'}
-  <main class="loading">quadro…</main>
+  <main class="loading"><span class="spinner"></span></main>
 {:else if app.state === 'open' && boardId}
   {#key `${app.home.root.name}/${boardId}`}
     <BoardView home={app.home} {boardId} onclose={() => openBoard(null)} onopenboard={openBoard} />
@@ -55,24 +55,26 @@
   :global(html, body, #app) {
     margin: 0;
     height: 100%;
-    background: #1a1b26;
-    color: #c0caf5;
-    font-family: 'JetBrains Mono', monospace;
+    background: var(--bg);
+    color: var(--fg);
+    font-family: var(--font-ui);
   }
   :global(button) {
-    padding: 4px 10px;
-    border: 1px solid #414868;
-    border-radius: 4px;
-    background: #1a1b26;
+    padding: var(--space-1) var(--space-3);
+    border: 1px solid var(--edge);
+    border-radius: var(--radius-s);
+    background: var(--surface);
     color: inherit;
     font: inherit;
     cursor: pointer;
   }
   :global(button:hover) {
-    border-color: #7aa2f7;
+    border-color: var(--accent);
   }
   .loading {
-    padding: 16px;
-    opacity: 0.6;
+    display: grid;
+    place-items: center;
+    height: 100%;
+    font-size: var(--text-l);
   }
 </style>

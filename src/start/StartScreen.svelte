@@ -1,8 +1,9 @@
 <script lang="ts">
   import type { Home } from '../storage/home.ts';
-  import { createBoard, listBoardsWithParents } from '../storage/boards.ts';
-  import { boardTree, type BoardBranch } from './boardTree.ts';
-  import BoardTree from './BoardTree.svelte';
+  import { createBoard, listBoardsWithParents, renameBoard, type ListedBoard } from '../storage/boards.ts';
+  import { boardTree } from './boardTree.ts';
+  import BoardTile from './BoardTile.svelte';
+  import ContextMenu, { type MenuItem } from '../board/ContextMenu.svelte';
   import { exportBoard, importFiles } from '../storage/transfer.ts';
 
   interface Props {
@@ -13,16 +14,20 @@
 
   let { home, onopen, onswitch }: Props = $props();
 
-  let boards: BoardBranch[] = $state([]);
+  // An inner board is reached through its door, so the list is the top level.
+  let boards: ListedBoard[] = $state([]);
+  let renaming: string | null = $state(null);
+  let menu: { x: number; y: number; items: MenuItem[] } | null = $state(null);
   let message = $state('');
+  let loading = $state(true);
+  let importing = $state(false);
 
-  const refresh = async (): Promise<void> => {
-    boards = boardTree(await listBoardsWithParents(home.root));
-  };
+  async function refresh(): Promise<void> {
+    const listed = await listBoardsWithParents(home.root);
+    const roots = new Set(boardTree(listed).map((branch) => branch.id));
 
-  $effect(() => {
-    refresh().catch((error: Error) => (message = error.message));
-  });
+    boards = listed.filter((board) => roots.has(board.id));
+  }
 
   async function run(action: () => Promise<void>): Promise<void> {
     try {
@@ -34,8 +39,37 @@
 
   const create = (): Promise<void> => run(async () => onopen(await createBoard(home.root)));
 
+  // An empty list is a board to start on, not a screen to stare at.
+  $effect(() => {
+    run(async () => {
+      await refresh();
+      loading = false;
+      if (boards.length === 0) await create();
+    });
+  });
+
+  function rename(from: string, to: string | null): void {
+    renaming = null;
+    if (!to || to === from) return;
+
+    void run(async () => {
+      await renameBoard(home.root, from, to);
+      await refresh();
+    });
+  }
+
+  function tileMenu(event: MouseEvent, id: string): void {
+    event.preventDefault();
+
+    const items: MenuItem[] = [{ label: 'rename', run: () => (renaming = id) }];
+    if (home.kind === 'browser') items.push({ label: 'export', run: () => void run(() => exportBoard(home.root, id)) });
+
+    menu = { x: event.clientX, y: event.clientY, items };
+  }
+
   const importChosen = (files: File[]): Promise<void> =>
     run(async () => {
+      importing = true;
       const report = await importFiles(home.root, files);
 
       message = [
@@ -47,7 +81,7 @@
         .join(' · ');
 
       await refresh();
-    });
+    }).finally(() => (importing = false));
 
   function dropFiles(event: DragEvent): void {
     event.preventDefault();
@@ -59,85 +93,90 @@
 <!-- svelte-ignore a11y_no_static_element_interactions -->
 <main class="start" ondragover={(event) => event.preventDefault()} ondrop={dropFiles}>
   <header>
-    <div>
-      <h1>quadro</h1>
-      <p class="tagline">open sandbox board app</p>
-    </div>
-    <span class="badge">{home.kind === 'folder' ? `folder · ${home.root.name}` : 'browser storage'}</span>
-    <button onclick={onswitch}>switch</button>
+    <h1>Boards</h1>
+    {#if home.kind === 'folder'}<span class="muted">{home.root.name}</span>{/if}
+    <button class="switch" onclick={onswitch}>Switch</button>
   </header>
 
   {#if home.kind === 'browser'}
-    <p class="note">These boards live only in this browser. Export one to keep a copy.</p>
+    <p class="note">These boards live only in this browser. Right-click one to export a copy.</p>
   {/if}
 
-  {#if boards.length > 0}
-    <BoardTree
-      branches={boards}
-      canExport={home.kind === 'browser'}
-      {onopen}
-      onexport={(board) => run(() => exportBoard(home.root, board))}
-    />
-  {:else}
-    <p class="note">No boards here yet.</p>
-  {/if}
-
-  <div class="actions">
-    <button onclick={create}>New board</button>
-    {#if home.kind === 'browser'}
-      <label class="import">
-        Import .canvas, images, fonts
-        <input type="file" multiple onchange={(event) => importChosen([...(event.currentTarget.files ?? [])])} />
-      </label>
+  <div class="grid">
+    {#if loading}
+      {#each [0, 1, 2] as at (at)}<div class="skeleton tile"></div>{/each}
     {/if}
+    {#each boards as board (board.id)}
+      <BoardTile
+        label={board.id}
+        canvas={board.canvas}
+        renaming={renaming === board.id}
+        onopen={() => onopen(board.id)}
+        onmenu={(event) => tileMenu(event, board.id)}
+        onrename={(name) => rename(board.id, name)}
+      />
+    {/each}
+    {#if !loading}<BoardTile label="New board" onopen={create} />{/if}
   </div>
+
+  {#if home.kind === 'browser'}
+    <label class="import">
+      {#if importing}<span class="spinner"></span> Importing…{:else}Import .canvas, images, fonts{/if}
+      <input type="file" multiple onchange={(event) => importChosen([...(event.currentTarget.files ?? [])])} />
+    </label>
+  {/if}
 
   {#if message}<p class="message">{message}</p>{/if}
 </main>
 
+{#if menu}
+  <ContextMenu {...menu} onclose={() => (menu = null)} />
+{/if}
+
 <style>
-  .tagline {
-    margin: 0;
-    font-size: 12px;
-    opacity: 0.6;
-  }
   .start {
     display: flex;
     flex-direction: column;
-    gap: 12px;
-    max-width: 520px;
+    gap: var(--space-6);
     min-height: 100%;
-    padding: 16px;
+    padding: var(--space-6);
     box-sizing: border-box;
   }
   header {
     display: flex;
-    align-items: center;
-    gap: 12px;
+    align-items: baseline;
+    gap: var(--space-3);
   }
   h1 {
     margin: 0;
-    font-size: 22px;
+    font-size: var(--text-l);
   }
-  .badge {
-    padding: 2px 8px;
-    border: 1px solid #414868;
-    border-radius: 10px;
-    font-size: 12px;
+  .switch {
+    margin-left: auto;
   }
-  .actions {
-    display: flex;
-    gap: 12px;
-    align-items: center;
-  }
-  .import input {
-    display: block;
-    margin-top: 4px;
-  }
+  .muted,
   .note {
-    opacity: 0.7;
+    color: var(--muted);
+  }
+  .grid {
+    display: grid;
+    grid-template-columns: repeat(auto-fill, 200px);
+    gap: var(--space-4);
+  }
+  .tile {
+    height: 200px;
+  }
+  .import {
+    display: flex;
+    align-items: center;
+    gap: var(--space-2);
+    color: var(--muted);
+  }
+  .note,
+  .message {
+    margin: 0;
   }
   .message {
-    color: #e0af68;
+    color: var(--warn);
   }
 </style>
