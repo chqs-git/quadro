@@ -9,11 +9,30 @@
     type EdgeTypes,
     type NodeTypes,
   } from '@xyflow/svelte';
-  import type { CanvasNode, Rect, Side } from '../canvas/types.ts';
-  import { addEdge, addNode, placeNodes, removeElements, setEdgeLabel, setGroupLabel, setNodeText } from '../canvas/edits.ts';
+  import type { Canvas, CanvasNode, Rect, Side } from '../canvas/types.ts';
+  import {
+    addEdge,
+    addNode,
+    copyNodes,
+    duplicateNodes,
+    nudgeNodes,
+    pasteNodes,
+    placeNodes,
+    removeElements,
+    setEdgeLabel,
+    setGroupLabel,
+    setNodeText,
+    ungroup,
+    type Added,
+  } from '../canvas/edits.ts';
   import { enclosingGroups, joiningGroup, withDescendants } from '../canvas/groups.ts';
-  import { freshId } from '../core.ts';
+  import { withFont, withFontAdded } from '../canvas/palette.ts';
+  import { freshId, setFonts, themePanel } from '../core.ts';
+  import { createInnerBoard } from '../storage/boards.ts';
+  import { isFontFile, uploadFile } from '../storage/transfer.ts';
+  import { doorText } from '../start/spaces.ts';
   import { provideBoard } from './context.ts';
+  import { CAPTION_SIZE, caption, fitted, imageSize } from './drop.ts';
   import { absoluteRect, toFlowEdges, toFlowNodes, type FlowEdge, type FlowNode } from './mapping.ts';
   import type { BoardSession } from './session.svelte.ts';
   import type { BoardTheme } from './theme.ts';
@@ -23,29 +42,50 @@
   import GroupNode from './nodes/GroupNode.svelte';
   import CanvasEdge from './edges/CanvasEdge.svelte';
   import Toolbar from './Toolbar.svelte';
+  import Palette, { startingTool, type Tool } from './Palette.svelte';
+  import ShapePanel, { type Target } from './ShapePanel.svelte';
+  import ThemePanel from './ThemePanel.svelte';
+  import ContextMenu, { type MenuItem } from './ContextMenu.svelte';
+  import NamePrompt from './NamePrompt.svelte';
 
   interface Props {
     root: FileSystemDirectoryHandle;
     session: BoardSession;
     theme: BoardTheme;
     vars: Record<string, unknown>;
-    onclose: () => void;
+    path: string[];
+    agents: boolean;
+    onboards: () => void;
     onopenboard: (id: string) => void;
+    ondownload: () => void;
+    onimport: (files: File[]) => void;
+    notify: (message: string) => void;
   }
 
-  let { root, session, theme, vars, onclose, onopenboard }: Props = $props();
+  let { root, session, theme, vars, path, agents, onboards, onopenboard, ondownload, onimport, notify }: Props = $props();
 
   const nodeTypes: NodeTypes = { text: TextNode, file: FileNode, link: LinkNode, group: GroupNode };
   const edgeTypes: EdgeTypes = { canvas: CanvasEdge };
   const NEW_NODE_SIZE = { width: 250, height: 60 };
   const NEW_GROUP_SIZE = { width: 400, height: 300 };
   const GROUP_PADDING = 40;
+  const NUDGE = { step: 1, far: 10 };
+  // A press that moved less than this is a click, and a click drops a node of the default size.
+  const SWEEP_MIN_PX = 8;
+  const MIDDLE_BUTTON = 1;
 
   const flow = useSvelteFlow();
   let nodes: FlowNode[] = $state.raw(toFlowNodes(untrack(() => session.canvas), []));
   let edges: FlowEdge[] = $state.raw(toFlowEdges(untrack(() => session.canvas), untrack(() => theme.colors.length), []));
   let freshNodeId: string | null = $state(null);
   let dropTargetId: string | null = $state(null);
+  let tool: Tool = $state(startingTool());
+  let themeOpen = $state(false);
+  let menu: { x: number; y: number; items: MenuItem[] } | null = $state(null);
+  let draft: { x: number; y: number; at: { x: number; y: number } } | null = $state(null);
+  let sweep: { from: { x: number; y: number }; to: { x: number; y: number } } | null = $state(null);
+  let pointer = { x: window.innerWidth / 2, y: window.innerHeight / 2 };
+  let reselect: Set<string> | null = null;
   const committedParents = $derived(enclosingGroups(session.canvas.nodes));
 
   $effect(() => {
@@ -54,6 +94,32 @@
 
     nodes = toFlowNodes(canvas, untrack(() => nodes));
     edges = toFlowEdges(canvas, slotCount, untrack(() => edges));
+
+    if (reselect) {
+      const chosen = reselect;
+      reselect = null;
+      nodes = nodes.map((node) => ({ ...node, selected: chosen.has(node.id) }));
+      edges = edges.map((edge) => ({ ...edge, selected: false }));
+    }
+  });
+
+  const selectedNodeIds = $derived(new Set(nodes.filter((node) => node.selected).map((node) => node.id)));
+  const selectedEdgeIds = $derived(edges.filter((edge) => edge.selected).map((edge) => edge.id));
+
+  const target: Target | null = $derived.by(() => {
+    if (selectedNodeIds.size === 1 && selectedEdgeIds.length === 0) {
+      const node = session.canvas.nodes.find((candidate) => selectedNodeIds.has(candidate.id));
+
+      return node ? { kind: 'node', node } : null;
+    }
+
+    if (selectedNodeIds.size === 0 && selectedEdgeIds.length === 1) {
+      const edge = session.canvas.edges.find((candidate) => candidate.id === selectedEdgeIds[0]);
+
+      return edge ? { kind: 'edge', edge } : null;
+    }
+
+    return null;
   });
 
   function currentRects(): Map<string, Rect> {
@@ -104,25 +170,32 @@
     openBoard: (id) => onopenboard(id),
   });
 
+  const withNode = (canvas: Canvas, node: Omit<CanvasNode, 'id'>): Added => {
+    const id = freshId(canvas);
+
+    return { canvas: addNode(canvas, { ...node, id } as CanvasNode), ids: [id] };
+  };
+
   function createNode(node: Omit<CanvasNode, 'id'>): string {
-    const id = freshId(session.canvas);
-    session.apply((canvas) => addNode(canvas, { ...node, id } as CanvasNode));
+    const { canvas, ids } = withNode(session.canvas, node);
+    session.apply(() => canvas);
 
-    return id;
+    return ids[0];
   }
 
-  function createNodeAt(center: { x: number; y: number }): void {
-    freshNodeId = createNode({
-      type: 'text',
-      text: '',
-      x: Math.round(center.x - NEW_NODE_SIZE.width / 2),
-      y: Math.round(center.y - NEW_NODE_SIZE.height / 2),
-      ...NEW_NODE_SIZE,
-    });
+  const centredAt = (center: { x: number; y: number }, size: { width: number; height: number }): Rect => ({
+    x: Math.round(center.x - size.width / 2),
+    y: Math.round(center.y - size.height / 2),
+    ...size,
+  });
+
+  function createTextNode(rect: Rect): void {
+    freshNodeId = createNode({ type: 'text', text: '', ...rect });
   }
 
-  const viewportCenter = (): { x: number; y: number } =>
-    flow.screenToFlowPosition({ x: window.innerWidth / 2, y: window.innerHeight / 2 });
+  const toFlow = (screen: { x: number; y: number }): { x: number; y: number } => flow.screenToFlowPosition(screen);
+
+  const viewportCenter = (): { x: number; y: number } => toFlow({ x: window.innerWidth / 2, y: window.innerHeight / 2 });
 
   function boundsOfSelection(): Rect | null {
     const rects = nodes.filter((node) => node.selected).map((node) => flow.getInternalNode(node.id)).filter((node) => node !== undefined).map(absoluteRect);
@@ -142,12 +215,7 @@
   }
 
   function createGroup(): void {
-    const center = viewportCenter();
-    const rect = boundsOfSelection() ?? {
-      x: center.x - NEW_GROUP_SIZE.width / 2,
-      y: center.y - NEW_GROUP_SIZE.height / 2,
-      ...NEW_GROUP_SIZE,
-    };
+    const rect = boundsOfSelection() ?? centredAt(viewportCenter(), NEW_GROUP_SIZE);
 
     createNode({
       type: 'group',
@@ -180,33 +248,205 @@
     session.apply((canvas) => removeElements(canvas, withDescendants(canvas.nodes, chosen), edgeIds));
   }
 
-  function createOnPaneDoubleClick(event: MouseEvent): void {
-    if (!(event.target instanceof Element) || !event.target.classList.contains('svelte-flow__pane')) return;
+  // Applied, then picked up: what a paste or a duplicate adds is what is selected after.
+  function addAndSelect(add: (canvas: Canvas) => Added): void {
+    const added = add(session.canvas);
+    if (added.ids.length === 0) return;
 
-    createNodeAt(flow.screenToFlowPosition({ x: event.clientX, y: event.clientY }));
+    reselect = new Set(added.ids);
+    session.apply(() => added.canvas);
+  }
+
+  const pasteAt = (text: string, screen: { x: number; y: number }): void =>
+    addAndSelect((canvas) => pasteNodes(canvas, text, toFlow(screen)));
+
+  async function copyToClipboard(text: string): Promise<void> {
+    await navigator.clipboard.writeText(text).catch((error: Error) => notify(`clipboard: ${error.message}`));
+  }
+
+  const selectAll = (): void => {
+    nodes = nodes.map((node) => ({ ...node, selected: true }));
+  };
+
+  async function upload(file: File, screen: { x: number; y: number }): Promise<void> {
+    try {
+      const path = await uploadFile(root, file);
+
+      // A font is the board's, not a node's: it joins the library and takes the primary text.
+      if (isFontFile(path)) {
+        session.apply((canvas) => setFonts(canvas, withFont(withFontAdded(themePanel(canvas).fonts, path), 0, path)));
+
+        return;
+      }
+
+      const size = fitted(await imageSize(file));
+      const at = toFlow(screen);
+      const above = { x: at.x, y: at.y - (size.height + CAPTION_SIZE.height) / 2 };
+
+      session.apply((canvas) => {
+        const image = withNode(canvas, { type: 'file', file: path, ...centredAt(at, size) });
+
+        return withNode(image.canvas, { type: 'text', text: caption(path), ...centredAt(above, CAPTION_SIZE) }).canvas;
+      });
+    } catch (error) {
+      notify((error as Error).message);
+    }
+  }
+
+  const uploadAll = (files: File[], screen: { x: number; y: number }): void => {
+    for (const file of files) void upload(file, screen);
+  };
+
+  async function makeInnerBoard(name: string, at: { x: number; y: number }): Promise<boolean> {
+    try {
+      const id = await createInnerBoard(root, session.id, name);
+      createNode({ type: 'text', text: doorText(name, id), ...centredAt(at, NEW_NODE_SIZE) });
+
+      return true;
+    } catch (error) {
+      notify((error as Error).message);
+
+      return false;
+    }
+  }
+
+  function nodeMenu(event: MouseEvent, id: string): void {
+    event.preventDefault();
+
+    const items: MenuItem[] = [
+      { label: 'copy', run: () => void copyToClipboard(copyNodes(session.canvas, new Set([id]))) },
+      { label: 'duplicate', run: () => addAndSelect((canvas) => duplicateNodes(canvas, new Set([id]))) },
+      { label: 'copy node id', run: () => void copyToClipboard(id) },
+    ];
+    if (committedParents.has(id)) items.push({ label: 'remove from group', run: () => session.apply((canvas) => ungroup(canvas, id)) });
+
+    menu = { x: event.clientX, y: event.clientY, items };
+  }
+
+  function paneMenu(event: MouseEvent): void {
+    event.preventDefault();
+
+    const screen = { x: event.clientX, y: event.clientY };
+    const at = toFlow(screen);
+
+    menu = {
+      ...screen,
+      items: [
+        { label: 'new node', run: () => createTextNode(centredAt(at, NEW_NODE_SIZE)) },
+        { label: 'new board', run: () => (draft = { ...screen, at }) },
+        {
+          label: 'paste',
+          run: () =>
+            void navigator.clipboard
+              .readText()
+              .then((text) => pasteAt(text, screen))
+              .catch((error: Error) => notify(`clipboard: ${error.message}`)),
+        },
+        { label: 'select all', run: selectAll },
+        { label: themeOpen ? 'close theme' : 'open theme', run: () => (themeOpen = !themeOpen) },
+      ],
+    };
+  }
+
+  const isPane = (target: EventTarget | null): boolean =>
+    target instanceof Element && target.classList.contains('svelte-flow__pane');
+
+  function createOnPaneDoubleClick(event: MouseEvent): void {
+    if (isPane(event.target)) createTextNode(centredAt(toFlow({ x: event.clientX, y: event.clientY }), NEW_NODE_SIZE));
+  }
+
+  function startSweep(event: PointerEvent): void {
+    if (tool !== 'node' || event.button !== 0 || !isPane(event.target)) return;
+
+    const at = { x: event.clientX, y: event.clientY };
+    sweep = { from: at, to: at };
+  }
+
+  function track(event: PointerEvent): void {
+    pointer = { x: event.clientX, y: event.clientY };
+    if (sweep) sweep = { ...sweep, to: pointer };
+  }
+
+  function endSweep(): void {
+    if (!sweep) return;
+
+    const { from, to } = sweep;
+    sweep = null;
+
+    if (Math.abs(to.x - from.x) < SWEEP_MIN_PX || Math.abs(to.y - from.y) < SWEEP_MIN_PX) {
+      return createTextNode(centredAt(toFlow(from), NEW_NODE_SIZE));
+    }
+
+    const [a, b] = [toFlow(from), toFlow(to)];
+    createTextNode({
+      x: Math.round(Math.min(a.x, b.x)),
+      y: Math.round(Math.min(a.y, b.y)),
+      width: Math.round(Math.abs(b.x - a.x)),
+      height: Math.round(Math.abs(b.y - a.y)),
+    });
   }
 
   const isTyping = (target: EventTarget | null): boolean =>
     target instanceof HTMLElement && (target.isContentEditable || ['INPUT', 'TEXTAREA', 'SELECT'].includes(target.tagName));
 
-  function undoRedoKeys(event: KeyboardEvent): void {
-    if (!(event.metaKey || event.ctrlKey) || isTyping(event.target)) return;
+  const ARROWS: Record<string, [number, number]> = { ArrowLeft: [-1, 0], ArrowRight: [1, 0], ArrowUp: [0, -1], ArrowDown: [0, 1] };
 
+  function shortcut(event: KeyboardEvent): boolean {
     const key = event.key.toLowerCase();
+    const command = event.metaKey || event.ctrlKey;
+    const chosen = selectedNodeIds;
 
-    if (key === 'z' && event.shiftKey) session.redo();
-    else if (key === 'z') session.undo();
-    else if (key === 'y') session.redo();
+    if (command && key === 'z' && event.shiftKey) session.redo();
+    else if (command && key === 'z') session.undo();
+    else if (command && key === 'y') session.redo();
+    else if (command && key === 'c' && chosen.size > 0) void copyToClipboard(copyNodes(session.canvas, chosen));
+    else if (command && key === 'd' && chosen.size > 0) addAndSelect((canvas) => duplicateNodes(canvas, chosen));
+    else if (command && key === 'g' && chosen.size > 0) createGroup();
+    else if (command && key === 'a') selectAll();
+    else if (!command && ARROWS[event.key] && chosen.size > 0) {
+      const step = event.shiftKey ? NUDGE.far : NUDGE.step;
+      const [dx, dy] = ARROWS[event.key];
+      session.apply((canvas) => nudgeNodes(canvas, chosen, dx * step, dy * step), 'nudge');
+    } else return false;
+
+    return true;
+  }
+
+  function keys(event: KeyboardEvent): void {
+    if (!isTyping(event.target) && shortcut(event)) event.preventDefault();
+  }
+
+  // The tab's own paste event is the only way to read a pasted image.
+  function paste(event: ClipboardEvent): void {
+    if (isTyping(event.target) || !event.clipboardData) return;
+
+    const files = [...event.clipboardData.files];
+    const text = event.clipboardData.getData('text/plain');
+
+    if (files.length > 0) uploadAll(files, pointer);
+    else if (text) pasteAt(text, pointer);
     else return;
 
     event.preventDefault();
   }
+
+  function dropFiles(event: DragEvent): void {
+    event.preventDefault();
+
+    uploadAll([...(event.dataTransfer?.files ?? [])], { x: event.clientX, y: event.clientY });
+  }
 </script>
 
-<svelte:window onkeydown={undoRedoKeys} />
+<svelte:window onkeydown={keys} onpaste={paste} onpointermove={track} onpointerup={endSweep} onkeyup={(event) => event.key.startsWith('Arrow') && session.settle()} />
 
 <!-- svelte-ignore a11y_no_static_element_interactions -->
-<div class="canvas" ondblclick={createOnPaneDoubleClick}>
+<div
+  class="canvas tool-{tool}"
+  ondblclick={createOnPaneDoubleClick}
+  onpointerdown={startSweep}
+  ondragover={(event) => event.preventDefault()}
+  ondrop={dropFiles}
+>
   <SvelteFlow
     bind:nodes
     bind:edges
@@ -215,6 +455,12 @@
     connectionMode={ConnectionMode.Loose}
     deleteKey={['Backspace', 'Delete']}
     zoomOnDoubleClick={false}
+    panOnDrag={tool === 'pan' ? true : [MIDDLE_BUTTON]}
+    selectionOnDrag={tool === 'select'}
+    nodesDraggable={tool !== 'pan'}
+    elementsSelectable={tool !== 'pan'}
+    nodesConnectable
+    disableKeyboardA11y
     onlyRenderVisibleElements
     minZoom={0.05}
     maxZoom={8}
@@ -227,21 +473,48 @@
     onselectiondragstop={commitGeometry}
     onconnect={connect}
     ondelete={remove}
+    onnodecontextmenu={({ event, node }) => nodeMenu(event, node.id)}
+    onpanecontextmenu={({ event }) => paneMenu(event)}
   >
     <Background bgColor="var(--slot-0)" patternColor="var(--slot-2)" />
   </SvelteFlow>
-  <Toolbar
-    {session}
-    {onclose}
-    onaddnode={() => createNodeAt(viewportCenter())}
-    onaddgroup={createGroup}
-  />
+  <Toolbar {session} {path} {agents} {onopenboard} {onboards} {ondownload} {onimport} />
+  <Palette bind:tool bind:themeOpen />
+  {#if target}
+    <ShapePanel {session} {theme} {target} />
+  {/if}
+  {#if themeOpen}
+    <ThemePanel {session} />
+  {/if}
+  {#if sweep}
+    <div
+      class="sweep"
+      style:left="{Math.min(sweep.from.x, sweep.to.x)}px"
+      style:top="{Math.min(sweep.from.y, sweep.to.y)}px"
+      style:width="{Math.abs(sweep.to.x - sweep.from.x)}px"
+      style:height="{Math.abs(sweep.to.y - sweep.from.y)}px"
+    ></div>
+  {/if}
 </div>
+
+{#if menu}
+  <ContextMenu {...menu} onclose={() => (menu = null)} />
+{/if}
+{#if draft}
+  {@const at = draft.at}
+  <NamePrompt x={draft.x} y={draft.y} hint="Name the inner board" onname={(name) => makeInnerBoard(name, at)} onclose={() => (draft = null)} />
+{/if}
 
 <style>
   .canvas {
     position: absolute;
     inset: 0;
+  }
+  .canvas.tool-pan :global(.svelte-flow__pane) {
+    cursor: grab;
+  }
+  .canvas.tool-node :global(.svelte-flow__pane) {
+    cursor: crosshair;
   }
   .canvas :global(.svelte-flow__node-group) {
     padding: 0;
@@ -259,9 +532,18 @@
     background: var(--slot-1);
     border: 2px solid var(--slot-0);
     opacity: 0;
+    pointer-events: none;
   }
+  /* Drag from an anchor to connect: shown on hover and selection. */
   .canvas :global(.svelte-flow__node:hover .svelte-flow__handle),
   .canvas :global(.svelte-flow__node.selected .svelte-flow__handle) {
     opacity: 1;
+    pointer-events: all;
+  }
+  .sweep {
+    position: fixed;
+    z-index: 13;
+    border: 1px dashed var(--slot-1);
+    pointer-events: none;
   }
 </style>

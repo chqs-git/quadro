@@ -1,11 +1,14 @@
 <script lang="ts">
+  import { untrack } from 'svelte';
+  import { fly } from 'svelte/transition';
   import { SvelteFlowProvider } from '@xyflow/svelte';
   import { resolveTheme } from '../core.ts';
   import type { Home } from '../storage/home.ts';
+  import { boardPath } from '../storage/boards.ts';
+  import { exportBoard, importFiles } from '../storage/transfer.ts';
   import { openSession, type BoardSession } from './session.svelte.ts';
   import { loadBoardTheme, fontOfRole, fontStack, slotVariables, type BoardTheme } from './theme.ts';
-  import { boardVars, loadDataVars } from './vars.ts';
-  import { parentOf } from '../canvas/parent.ts';
+  import { boardVars, dataFiles, loadDataVars } from './vars.ts';
   import BoardCanvas from './BoardCanvas.svelte';
   import ConflictNotice from './ConflictNotice.svelte';
 
@@ -23,6 +26,8 @@
   let session = $state<BoardSession | null>(null);
   let theme = $state<BoardTheme | null>(null);
   let dataVars = $state<Record<string, unknown>>({});
+  let path = $state<string[]>([]);
+  let notice = $state('');
   let error = $state('');
 
   $effect(() => {
@@ -30,14 +35,15 @@
     let cancelled = false;
 
     openSession(home.root, boardId)
-      .then(async (next) => {
+      .then((next) => {
         opened = next;
         if (cancelled) return next.dispose();
 
-        dataVars = await loadDataVars(home.root, next.canvas);
         session = next;
       })
       .catch((reason: Error) => (error = reason.message));
+
+    boardPath(home.root, boardId).then((found) => !cancelled && (path = found));
 
     return () => {
       cancelled = true;
@@ -54,11 +60,42 @@
     loadBoardTheme(home.root, JSON.parse(resolvedTheme)).then((loaded) => (theme = loaded));
   });
 
-  const parent = $derived(session ? parentOf(session.canvas) : null);
+  // Read again whenever the `data` block says something new, not on every edit.
+  const declaredData = $derived(session ? JSON.stringify(dataFiles(session.canvas)) : null);
 
-  const closeToParent = (): void => (parent ? onopenboard(parent) : onclose());
+  $effect(() => {
+    const open = session;
+    if (declaredData === null || !open) return;
+
+    const canvas = untrack(() => open.canvas);
+    let current = true;
+    loadDataVars(home.root, canvas).then((loaded) => {
+      if (!current) return;
+
+      dataVars = loaded.vars;
+      if (loaded.errors.length > 0) notice = loaded.errors.join(' · ');
+    });
+
+    return () => {
+      current = false;
+    };
+  });
 
   const vars = $derived(session ? boardVars(session.canvas, dataVars) : {});
+
+  async function importChosen(files: File[]): Promise<void> {
+    const report = await importFiles(home.root, files);
+
+    notice = [
+      report.boards.length ? `imported ${report.boards.join(', ')}` : '',
+      report.files.length ? `added ${report.files.join(', ')}` : '',
+      ...report.errors,
+    ]
+      .filter(Boolean)
+      .join(' · ');
+  }
+
+  const download = (): void => void exportBoard(home.root, boardId).catch((reason: Error) => (notice = reason.message));
 </script>
 
 {#if error}
@@ -73,12 +110,27 @@
     style:--code-font={fontStack(fontOfRole(theme, CODE_FONT_ROLE))}
   >
     <SvelteFlowProvider>
-      <BoardCanvas root={home.root} {session} {theme} {vars} onclose={closeToParent} {onopenboard} />
+      <BoardCanvas
+        root={home.root}
+        {session}
+        {theme}
+        {vars}
+        {path}
+        agents={home.kind === 'folder'}
+        onboards={onclose}
+        {onopenboard}
+        ondownload={download}
+        onimport={importChosen}
+        notify={(message) => (notice = message)}
+      />
     </SvelteFlowProvider>
     <ConflictNotice {session} />
+    {#if notice}
+      <button class="notice" title="Dismiss" transition:fly={{ y: 8, duration: 200 }} onclick={() => (notice = '')}>{notice}</button>
+    {/if}
   </div>
 {:else}
-  <main class="message"><p>Opening {boardId}…</p></main>
+  <main class="message"><span class="spinner"></span> Opening {boardId}</main>
 {/if}
 
 <style>
@@ -88,6 +140,27 @@
     background: var(--slot-0);
   }
   .message {
-    padding: 16px;
+    display: flex;
+    align-items: center;
+    gap: var(--space-2);
+    padding: var(--space-6);
+    color: var(--muted);
+  }
+  .notice {
+    position: absolute;
+    right: 0;
+    bottom: 72px;
+    left: 0;
+    z-index: 20;
+    width: fit-content;
+    max-width: calc(100% - var(--space-6));
+    margin: 0 auto;
+    padding: var(--space-2) var(--space-3);
+    border: 1px solid var(--edge);
+    border-radius: var(--radius);
+    background: var(--surface);
+    color: var(--warn);
+    font-size: var(--text-s);
+    box-shadow: var(--shadow);
   }
 </style>
