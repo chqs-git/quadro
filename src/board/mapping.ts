@@ -1,0 +1,78 @@
+import { MarkerType, type Edge, type InternalNode, type Node } from '@xyflow/svelte';
+import type { Canvas, CanvasEdge, CanvasNode, NodeType, Rect } from '../canvas/types.ts';
+import { enclosingGroups, depthOf } from '../canvas/groups.ts';
+import { paint, TEXT } from '../canvas/paint.ts';
+import { strokeScale, dashPattern } from '../canvas/style.ts';
+
+export interface NodeData extends Record<string, unknown> {
+  node: CanvasNode;
+}
+
+export interface EdgeData extends Record<string, unknown> {
+  edge: CanvasEdge;
+}
+
+export type FlowNode = Node<NodeData, NodeType>;
+export type FlowEdge = Edge<EdgeData, 'canvas'>;
+
+const EDGE_WIDTH = 2;
+const GROUP_Z_INDEX = -1;
+
+const selectedIds = (items: readonly { id: string; selected?: boolean }[]): Set<string> =>
+  new Set(items.filter((item) => item.selected).map((item) => item.id));
+
+export function toFlowNodes(canvas: Canvas, previous: readonly FlowNode[]): FlowNode[] {
+  const parents = enclosingGroups(canvas.nodes);
+  const selected = selectedIds(previous);
+  const byId = new Map(canvas.nodes.map((node) => [node.id, node]));
+  const parentsFirst = [...canvas.nodes].sort((a, b) => depthOf(a.id, parents) - depthOf(b.id, parents));
+
+  return parentsFirst.map((node) => {
+    const parent = byId.get(parents.get(node.id) ?? '');
+
+    return {
+      id: node.id,
+      type: node.type,
+      position: parent ? { x: node.x - parent.x, y: node.y - parent.y } : { x: node.x, y: node.y },
+      width: node.width,
+      height: node.height,
+      parentId: parent?.id,
+      zIndex: node.type === 'group' ? GROUP_Z_INDEX : undefined,
+      selected: selected.has(node.id),
+      data: { node },
+    };
+  });
+}
+
+export function toFlowEdges(canvas: Canvas, slotCount: number, previous: readonly FlowEdge[]): FlowEdge[] {
+  const selected = selectedIds(previous);
+
+  return canvas.edges.map((edge) => {
+    const color = paint(edge.color, TEXT, slotCount);
+    const marker = { type: MarkerType.ArrowClosed, color };
+    const dash = dashPattern(edge);
+
+    return {
+      id: edge.id,
+      type: 'canvas',
+      source: edge.fromNode,
+      target: edge.toNode,
+      sourceHandle: edge.fromSide ?? null,
+      targetHandle: edge.toSide ?? null,
+      selected: selected.has(edge.id),
+      markerEnd: edge.toEnd === 'none' ? undefined : marker,
+      markerStart: edge.fromEnd === 'arrow' ? marker : undefined,
+      style: `stroke: ${color}; stroke-width: ${EDGE_WIDTH * strokeScale(edge)}px;${dash ? ` stroke-dasharray: ${dash};` : ''}`,
+      data: { edge },
+    };
+  });
+}
+
+export function absoluteRect(internal: InternalNode): Rect {
+  return {
+    x: internal.internals.positionAbsolute.x,
+    y: internal.internals.positionAbsolute.y,
+    width: internal.measured.width ?? internal.width ?? 0,
+    height: internal.measured.height ?? internal.height ?? 0,
+  };
+}
