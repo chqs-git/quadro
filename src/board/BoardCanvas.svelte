@@ -46,7 +46,7 @@
   import GroupNode from './nodes/GroupNode.svelte';
   import CanvasEdge from './edges/CanvasEdge.svelte';
   import Toolbar from './Toolbar.svelte';
-  import Palette, { startingTool, type Panel, type Tool } from './Palette.svelte';
+  import Palette, { type Panel } from './Palette.svelte';
   import ShapePanel, { type Target } from './ShapePanel.svelte';
   import ThemePanel from './ThemePanel.svelte';
   import ScriptPanel from './ScriptPanel.svelte';
@@ -90,7 +90,8 @@
   let edges: FlowEdge[] = $state.raw(toFlowEdges(untrack(() => session.canvas), untrack(() => theme.colors.length), []));
   let freshNodeId: string | null = $state(null);
   let dropTargetId: string | null = $state(null);
-  let tool: Tool = $state(startingTool());
+  // Held ⌘ or Ctrl turns a left drag from a pan into drawing a node.
+  let drawing = $state(false);
   let panel: Panel = $state(null);
   let menu: { x: number; y: number; items: MenuItem[] } | null = $state(null);
   let draft: { x: number; y: number; at: { x: number; y: number } } | null = $state(null);
@@ -465,8 +466,12 @@
     if (isPane(event.target)) createTextNode(centredAt(toFlow({ x: event.clientX, y: event.clientY }), NEW_NODE_SIZE));
   }
 
+  const watchDrawKey = (event: KeyboardEvent): void => {
+    drawing = event.metaKey || event.ctrlKey;
+  };
+
   function startSweep(event: PointerEvent): void {
-    if (tool !== 'node' || event.button !== 0 || !isPane(event.target)) return;
+    if (!(event.metaKey || event.ctrlKey) || event.button !== 0 || !isPane(event.target)) return;
 
     const at = { x: event.clientX, y: event.clientY };
     sweep = { from: at, to: at };
@@ -523,6 +528,7 @@
   }
 
   function keys(event: KeyboardEvent): void {
+    watchDrawKey(event);
     if (!isTyping(event.target) && shortcut(event)) event.preventDefault();
   }
 
@@ -547,11 +553,15 @@
   }
 </script>
 
-<svelte:window onkeydown={keys} onpaste={paste} onpointermove={track} onpointerup={endSweep} onkeyup={(event) => event.key.startsWith('Arrow') && session.settle()} />
+<svelte:window onkeydown={keys} onpaste={paste} onpointermove={track} onpointerup={endSweep} onblur={() => (drawing = false)} onkeyup={(event) => {
+    watchDrawKey(event);
+    if (event.key.startsWith('Arrow')) session.settle();
+  }} />
 
 <!-- svelte-ignore a11y_no_static_element_interactions -->
 <div
-  class="canvas tool-{tool}"
+  class="canvas"
+  class:drawing
   ondblclick={createOnPaneDoubleClick}
   onpointerdown={startSweep}
   ondragover={(event) => event.preventDefault()}
@@ -565,10 +575,8 @@
     connectionMode={ConnectionMode.Loose}
     deleteKey={['Backspace', 'Delete']}
     zoomOnDoubleClick={false}
-    panOnDrag={tool === 'pan' ? true : [MIDDLE_BUTTON]}
-    selectionOnDrag={tool === 'select'}
-    nodesDraggable={tool !== 'pan'}
-    elementsSelectable={tool !== 'pan'}
+    panOnDrag={drawing ? [MIDDLE_BUTTON] : true}
+    elevateNodesOnSelect={false}
     nodesConnectable
     disableKeyboardA11y
     onlyRenderVisibleElements
@@ -590,7 +598,7 @@
     <Background bgColor="var(--slot-0)" patternColor="var(--slot-2)" />
   </SvelteFlow>
   <Toolbar {session} {path} {agents} {onopenboard} {onboards} {ondownload} {onimport} />
-  <Palette bind:tool bind:panel />
+  <Palette bind:panel />
   {#if target}
     <ShapePanel {session} {theme} {target} />
   {/if}
@@ -624,10 +632,7 @@
     position: absolute;
     inset: 0;
   }
-  .canvas.tool-pan :global(.svelte-flow__pane) {
-    cursor: grab;
-  }
-  .canvas.tool-node :global(.svelte-flow__pane) {
+  .canvas.drawing :global(.svelte-flow__pane) {
     cursor: crosshair;
   }
   .canvas :global(.svelte-flow__node-group) {

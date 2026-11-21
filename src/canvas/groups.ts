@@ -58,3 +58,7 @@ export function joiningGroup(
 
   return null;
 }
+
+// Depth is document order with groups under every other node; the flow lifts a child over its parent.
+export const stackOrder = (nodes: readonly CanvasNode[]): Map<string, number> =>
+  new Map(nodes.map((node, at) => [node.id, node.type === 'group' ? at - nodes.length : at]));

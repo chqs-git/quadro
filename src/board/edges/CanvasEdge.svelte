@@ -95,20 +95,23 @@
 </script>
 
 {#if geometry}
-  <g bind:this={path} style:opacity>
+  <!-- svelte-ignore a11y_no_static_element_interactions -->
+  <g bind:this={path} style:opacity ondblclick={() => (editing = true)}>
     <BaseEdge path={geometry.path} {style} {markerStart} {markerEnd} />
   </g>
-  <EdgeLabel x={geometry.labelX} y={geometry.labelY}>
-    <div bind:this={tag} style:opacity>
-      <div class="label" class:empty={!label && !editing} {@attach editOnDoubleClick}>
-        {#if editing}
-          <InPlaceEditor value={label} multiline={false} oncommit={commit} />
-        {:else}
-          {interpolate(label, board.vars) || '·'}
-        {/if}
+  {#if label || editing}
+    <EdgeLabel x={geometry.labelX} y={geometry.labelY}>
+      <div bind:this={tag} style:opacity>
+        <div class="label" {@attach editOnDoubleClick}>
+          {#if editing}
+            <InPlaceEditor value={label} multiline={false} oncommit={commit} />
+          {:else}
+            {interpolate(label, board.vars)}
+          {/if}
+        </div>
       </div>
-    </div>
-  </EdgeLabel>
+    </EdgeLabel>
+  {/if}
 {/if}
 
 <style>
@@ -118,8 +121,5 @@
     background: var(--slot-0);
     color: var(--slot-4);
     font-size: 12px;
-  }
-  .label.empty {
-    opacity: 0.35;
   }
 </style>

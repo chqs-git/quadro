@@ -13,7 +13,7 @@
   import type { CanvasNode, Side } from '../../canvas/types.ts';
   import { paint, PRIMARY, SECONDARY, TEXT } from '../../canvas/paint.ts';
   import { strokeScale, dashPattern, outlineColor, textColor, fontRole, textAlign } from '../../canvas/style.ts';
-  import { sidesPolygon, sidesInset } from '../../core.ts';
+  import { sidesPolygon } from '../../core.ts';
   import type { Visual } from '../../script/api.ts';
   import { useBoard } from '../context.ts';
   import { fontOfRole, fontStack } from '../theme.ts';
@@ -62,7 +62,6 @@
           .join(' ')
       : '',
   );
-  const inset = $derived(shaped ? sidesInset(node.sides) : 0);
 
   let frame: HTMLElement;
   const keyframe = (visual: Visual): Keyframe => ({
@@ -116,7 +115,7 @@
       />
     {/if}
   </svg>
-  <div class="content" style:padding="{inset * boxHeight}px {inset * boxWidth}px">
+  <div class="content">
     {@render children()}
   </div>
   {@render outside?.()}

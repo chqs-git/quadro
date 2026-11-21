@@ -9,6 +9,7 @@ import { clampHex, dirty, fontOf, named, resized, roleName, slotValue, withFont,
 import { crumbs, doorText, mapFit, shownName } from '../src/start/spaces.ts';
 import { caption, fitted } from '../src/board/drop.ts';
 import { refusal } from '../src/board/vars.ts';
+import { stackOrder } from '../src/canvas/groups.ts';
 import type { Canvas, CanvasNode } from '../src/canvas/types.ts';
 
 loadCoreSync(readFileSync('core-wasm/pkg/core_wasm_bg.wasm'));
@@ -49,6 +50,18 @@ test('a restack moves only along the array, and an end is no edit', () => {
   assert.equal(order(restack(canvas, 'a', 'front')), 'bca');
   assert.equal(order(restack(canvas, 'c', 'behind')), 'acb');
   assert.equal(restack(canvas, 'a', 'back'), canvas);
+});
+
+test('a node is drawn at its document depth, groups under the rest', () => {
+  const canvas: Canvas = { nodes: [box('a', 0, 0, 10), box('g', 100, 100, 50, 'group'), box('b', 0, 0, 10)], edges: [] };
+  const depth = (moved: Canvas): string =>
+    [...stackOrder(moved.nodes)]
+      .sort(([, x], [, y]) => x - y)
+      .map(([id]) => id)
+      .join('');
+
+  assert.equal(depth(canvas), 'gab');
+  assert.equal(depth(restack(canvas, 'a', 'front')), 'gba');
 });
 
 test('a paste lands centred on the cursor under fresh ids, and junk pastes nothing', () => {
