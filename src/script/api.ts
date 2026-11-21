@@ -42,6 +42,7 @@ export interface Env {
   colors: string[];
   // By file name, as the data block declares it; `undefined` until it has loaded.
   data: Map<string, unknown>;
+  vars: Record<string, unknown>;
 }
 
 export interface Timer {
@@ -56,15 +57,48 @@ export interface Landing {
   waiters: { callback: QuickJSHandle | null; next: Landing }[];
 }
 
+export type Value = string | number | boolean;
+
+interface Field {
+  label: string;
+  bind: string | null;
+  // Into its panel's `actions`.
+  action: number;
+}
+
+export type Widget =
+  | { type: 'text'; text: string }
+  | { type: 'button'; label: string; action: number }
+  | (Field & { type: 'slider'; min: number; max: number; step: number; value: number })
+  | (Field & { type: 'toggle'; value: boolean })
+  | (Field & { type: 'input'; value: string })
+  | (Field & { type: 'select'; options: string[]; value: string })
+  | { type: 'row' | 'column'; children: Widget[] }
+  | { type: 'error'; message: string };
+
+export interface Action {
+  bind: string | null;
+  handler: QuickJSHandle | null;
+}
+
+export interface Panel {
+  widgets: Widget[];
+  actions: Action[];
+}
+
 // What one script registered while its top level ran.
 export interface Registry {
   clicks: Map<string, QuickJSHandle[]>;
   timers: Timer[];
   landings: Map<number, Landing>;
+  // By title, in the order they were first made.
+  panels: Map<string, Panel>;
 }
 
 export interface Host {
   effects: Effect[];
+  // Panels a call replaced, freed once it returns: the handler still running may be one of theirs.
+  retired: Panel[];
   motions: { motion: Motion; landing: Landing }[];
   env: Env;
 }
@@ -77,6 +111,11 @@ const EASINGS = new Set(['linear', 'ease', 'ease-in', 'ease-out', 'ease-in-out']
 const PAINTABLE = /^(\d+|#[0-9a-f]{6})$/i;
 const PULSE = { scale: 1.08, ms: 160 };
 const APPEAR = { ms: 300, scale: 0.9 };
+const SLIDER = { min: 0, max: 100, step: 1 };
+// A `length` the host loops over outside the deadline.
+const MAX_WIDGETS = 200;
+
+export const disposePanel = (panel: Panel): void => panel.actions.forEach((action) => action.handler?.dispose());
 
 export const slot = (every: number, at: number): number => Math.floor(at / every);
 
@@ -261,6 +300,103 @@ export function installApi(vm: QuickJSContext, registry: Registry, host: Host): 
 
     return appear(fields.id as string, { draw: 0 }, { draw: 1 }, options);
   });
+  define('get_var', (name) => {
+    const value = host.env.vars[str(name, 'var')];
+
+    return value === undefined ? vm.undefined : vm.unwrapResult(vm.evalCode(`(${JSON.stringify(value)})`));
+  });
+
+  const isObject = (handle: QuickJSHandle): boolean => vm.typeof(handle) === 'object' && !vm.sameValue(handle, vm.null);
+  // A bad widget becomes an error row in place, so one typo never takes the rest of the panel with it.
+  const widget = (handle: QuickJSHandle, made: Panel & { left: number }): Widget => {
+    try {
+      if (!isObject(handle)) throw new TypeError('a widget must be an object');
+
+      // One prop at a time: dumping a row would dump everything under it.
+      const read = (key: string): unknown => vm.getProp(handle, key).consume((prop) => vm.dump(prop));
+      const text = (key: string, fallback?: string): string => {
+        const value = read(key) ?? fallback;
+        if (typeof value !== 'string') throw new TypeError(`${key} must be a string`);
+
+        return value;
+      };
+      const field = (callback: string): Field => {
+        const bind = read('bind') === undefined ? null : text('bind');
+        const label = text('label', '');
+        const handler = vm.getProp(handle, callback).consume((prop) => (vm.typeof(prop) === 'undefined' ? null : fn(prop)));
+        made.actions.push({ bind, handler });
+
+        return { label, bind, action: made.actions.length - 1 };
+      };
+      const type = read('type');
+
+      switch (type) {
+        case 'text':
+          return { type, text: text('text') };
+        case 'button': {
+          const { label, action } = field('on_click');
+
+          return { type, label, action };
+        }
+        case 'slider': {
+          const range = {
+            min: number(read('min') ?? SLIDER.min, 'min'),
+            max: number(read('max') ?? SLIDER.max, 'max'),
+            step: number(read('step') ?? SLIDER.step, 'step', 0),
+          };
+          if (!Object.values(range).every(Number.isFinite)) throw new RangeError('min, max and step must be finite');
+          if (range.max < range.min) throw new RangeError('max must be at least min');
+          if (range.step === 0) throw new RangeError('step must be above 0');
+
+          return { type, ...range, value: number(read('value') ?? range.min, 'value'), ...field('on_change') };
+        }
+        case 'toggle': {
+          const value = read('value') ?? false;
+          if (typeof value !== 'boolean') throw new TypeError('value must be true or false');
+
+          return { type, value, ...field('on_change') };
+        }
+        case 'input':
+          return { type, value: text('value', ''), ...field('on_change') };
+        case 'select': {
+          const options = read('options');
+          if (!Array.isArray(options) || options.length === 0 || !options.every((option) => typeof option === 'string')) {
+            throw new TypeError('options must be a list of strings');
+          }
+
+          return { type, options, value: text('value', options[0]), ...field('on_change') };
+        }
+        case 'row':
+        case 'column':
+          return { type, children: vm.getProp(handle, 'children').consume((children) => list(children, made)) };
+        default:
+          throw new TypeError(`${String(type)} is not text, button, slider, toggle, input, select, row or column`);
+      }
+    } catch (error) {
+      return { type: 'error', message: (error as Error).message };
+    }
+  };
+  // The walk runs outside the deadline, so a list that shares one row many times over is cut off.
+  const list = (handle: QuickJSHandle, made: Panel & { left: number }): Widget[] => {
+    const length = isObject(handle) ? vm.getLength(handle) : undefined;
+    if (length === undefined) return [{ type: 'error', message: 'widgets must be a list' }];
+    if (length > made.left) return [{ type: 'error', message: `more than ${MAX_WIDGETS} widgets in one panel` }];
+
+    made.left -= length;
+
+    return Array.from({ length }, (_, index) => vm.getProp(handle, index).consume((child) => widget(child, made)));
+  };
+
+  define('panel', (title, widgets = vm.undefined) => {
+    const name = str(title, 'title');
+    const made = { widgets: [] as Widget[], actions: [] as Action[], left: MAX_WIDGETS };
+    made.widgets = list(widgets, made);
+
+    const old = registry.panels.get(name);
+    if (old) host.retired.push(old);
+    registry.panels.set(name, { widgets: made.widgets, actions: made.actions });
+  });
+
   effect('remove_node', (node) => ({ kind: 'remove_node', node: str(node, 'node') }));
   effect('remove_edge', (edge) => ({ kind: 'remove_edge', edge: str(edge, 'edge') }));
 }

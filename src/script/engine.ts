@@ -9,7 +9,7 @@ import {
   type VmCallResult,
 } from 'quickjs-emscripten-core';
 import type { Canvas } from '../canvas/types.ts';
-import { installApi, LANDING, slot, type Effect, type Host, type Landing, type Motion, type Registry } from './api.ts';
+import { disposePanel, installApi, LANDING, slot, type Effect, type Host, type Landing, type Motion, type Registry, type Value, type Widget } from './api.ts';
 
 // A handler runs on the page's thread, so `while (true) {}` would freeze the tab without this.
 export const DEADLINE_MS = 50;
@@ -54,6 +54,7 @@ function drop(run: Run | null): void {
   for (const handler of [...run.clicks.values()].flat()) handler.dispose();
   for (const timer of run.timers) timer.handler.dispose();
   for (const landing of run.landings.values()) for (const { callback } of landing.waiters) callback?.dispose();
+  for (const panel of run.panels.values()) disposePanel(panel);
   run.vm.dispose();
 }
 
@@ -76,7 +77,7 @@ function describe(name: string, thrown: { name?: string; message?: string; stack
 
 // One runtime per open board; each script gets its own context, so a broken one disables only itself.
 export class ScriptEngine {
-  readonly host: Host = { effects: [], motions: [], env: { at: 0, colors: [], data: new Map() } };
+  readonly host: Host = { effects: [], retired: [], motions: [], env: { at: 0, colors: [], data: new Map(), vars: {} } };
   private readonly runtime: QuickJSRuntime;
   private readonly scripts = new Map<string, Loaded>();
   private readonly animator: Animator;
@@ -117,6 +118,23 @@ export class ScriptEngine {
       const handlers = loaded.run?.clicks.get(node);
       if (handlers) loaded.error = this.runHandlers(name, loaded.run!, handlers.map((handler) => [at, handler]), commit);
     }
+  }
+
+  panels(): { script: string; title: string; widgets: Widget[] }[] {
+    return [...this.scripts].flatMap(([script, loaded]) =>
+      [...(loaded.run?.panels ?? [])].map(([title, { widgets }]) => ({ script, title, widgets })),
+    );
+  }
+
+  // A bound widget writes its var, then its callback runs; both land as one change.
+  act(script: string, title: string, action: number, value: Value, commit: Commit): void {
+    const loaded = this.scripts.get(script);
+    const run = loaded?.run;
+    const wired = run?.panels.get(title)?.actions[action];
+    if (!run || !wired) return;
+
+    if (wired.bind !== null) this.host.effects.push({ kind: 'var', name: wired.bind, value: String(value) });
+    loaded.error = this.runHandlers(script, run, wired.handler ? [[nowSecs(), wired.handler, value]] : [], commit);
   }
 
   // Asked without running anything, so a quiet check leaves the document alone.
@@ -165,7 +183,7 @@ export class ScriptEngine {
   private compile(name: string, source: string, old: Run | null, commit: Commit): void {
     this.host.env.at = nowSecs();
     const vm = this.runtime.newContext();
-    const run: Run = { vm, clicks: new Map(), timers: [], landings: new Map() };
+    const run: Run = { vm, clicks: new Map(), timers: [], landings: new Map(), panels: new Map() };
     installApi(vm, run, this.host);
 
     const error = this.call(name, vm, () => vm.evalCode(source, name)) ?? this.flush(commit);
@@ -179,12 +197,15 @@ export class ScriptEngine {
     this.scripts.set(name, { source, broken: error, error: null, run: kept });
   }
 
-  private runHandlers(name: string, run: Run, calls: [number, QuickJSHandle][], commit: Commit): string | null {
+  private runHandlers(name: string, run: Run, calls: [number, QuickJSHandle, Value?][], commit: Commit): string | null {
     let failed: string | null = null;
+    const { vm } = run;
 
-    for (const [at, handler] of calls) {
+    for (const [at, handler, value] of calls) {
       this.host.env.at = at;
-      failed = this.call(name, run.vm, () => run.vm.callFunction(handler, run.vm.undefined)) ?? failed;
+      const args = value === undefined ? [] : [typeof value === 'string' ? vm.newString(value) : typeof value === 'number' ? vm.newNumber(value) : value ? vm.true : vm.false];
+      failed = this.call(name, vm, () => vm.callFunction(handler, vm.undefined, ...args)) ?? failed;
+      for (const arg of args) arg.dispose();
     }
     const applied = this.flush(commit);
     this.play(name, run);
@@ -195,6 +216,7 @@ export class ScriptEngine {
   private call(name: string, vm: QuickJSContext, run: () => VmCallResult<QuickJSHandle>): string | null {
     this.deadline = Date.now() + DEADLINE_MS;
     const result = run();
+    this.retire();
 
     if (!result.error) {
       result.value.dispose();
@@ -243,6 +265,7 @@ export class ScriptEngine {
       this.deadline = Date.now() + DEADLINE_MS;
       const result = run.vm.callFunction(callback, run.vm.undefined);
       callback.dispose();
+      this.retire();
       if (result.error) {
         failed = describe(name, run.vm.dump(result.error));
         result.error.dispose();
@@ -255,6 +278,10 @@ export class ScriptEngine {
     }
 
     return failed;
+  }
+
+  private retire(): void {
+    for (const panel of this.host.retired.splice(0)) disposePanel(panel);
   }
 
   // Effects land after the handler returns, as one document change per script.

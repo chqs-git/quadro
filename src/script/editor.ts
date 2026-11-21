@@ -39,6 +39,8 @@ const API: Completion[] = [
   snippetCompletion('resize_node("${id}", ${width}, ${height})', { label: 'resize_node', detail: '(id, w, h)', info: 'both above zero' }),
   snippetCompletion('set_theme("${name}")', { label: 'set_theme', detail: '(name)', info: 'a preset name' }),
   snippetCompletion('set_var("${name}", ${value})', { label: 'set_var', detail: '(name, value)', info: 'every {{name}} on the board' }),
+  snippetCompletion('get_var("${name}")', { label: 'get_var', detail: '(name)', info: "a board var's value" }),
+  snippetCompletion('panel("${title}", [\n\t${}\n]);', { label: 'panel', detail: '(title, widgets)', info: 'controls on the left edge' }),
 ].map((completion) => ({ ...completion, type: 'function', boost: 1 }));
 
 const external = Annotation.define<boolean>();
