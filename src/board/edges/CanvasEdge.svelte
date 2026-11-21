@@ -1,10 +1,11 @@
 <script lang="ts">
-  import { BaseEdge, EdgeLabel, Position, getBezierPath, useInternalNode, type EdgeProps } from '@xyflow/svelte';
+  import { BaseEdge, EdgeLabel, Position, getBezierPath, useInternalNode, type EdgeProps, type InternalNode } from '@xyflow/svelte';
   import { on } from 'svelte/events';
-  import type { Side } from '../../canvas/types.ts';
+  import type { Rect, Side } from '../../canvas/types.ts';
   import { edgeEnds, interpolate } from '../../core.ts';
   import type { FlowEdge } from '../mapping.ts';
   import { absoluteRect } from '../mapping.ts';
+  import type { Visual } from '../../script/api.ts';
   import { useBoard } from '../context.ts';
   import InPlaceEditor from '../nodes/InPlaceEditor.svelte';
 
@@ -22,10 +23,18 @@
   const toNode = useInternalNode(() => ({ id: target }));
   let editing = $state(false);
 
+  // Where the node is drawn, which is where a script's slide has it, not only where the document does.
+  function drawnRect(internal: InternalNode, node: string): Rect {
+    const rect = absoluteRect(internal);
+    const offset = board.layer.offset(node);
+
+    return offset ? { ...rect, x: rect.x + offset.x, y: rect.y + offset.y } : rect;
+  }
+
   const geometry = $derived.by(() => {
     if (!fromNode.current || !toNode.current || !data) return null;
 
-    const ends = edgeEnds(absoluteRect(fromNode.current), data.edge.fromSide, absoluteRect(toNode.current), data.edge.toSide);
+    const ends = edgeEnds(drawnRect(fromNode.current, source), data.edge.fromSide, drawnRect(toNode.current, target), data.edge.toSide);
     const [path, labelX, labelY] = getBezierPath({
       sourceX: ends.from.x,
       sourceY: ends.from.y,
@@ -46,18 +55,58 @@
     if (text !== label) board.setEdgeLabel(id, text);
   }
 
+  let path: SVGGElement | undefined = $state();
+  let tag: HTMLElement | undefined = $state();
+  // An edge fades and draws; where it runs follows its nodes. Half drawn, at rest, reads as hidden.
+  const shown = (visual: Visual): number => Math.min(visual.opacity ?? 1, visual.draw ?? 1);
+  const opacity = $derived.by(() => {
+    const visual = board.layer.get(id);
+
+    return visual && (visual.opacity !== undefined || visual.draw !== undefined) ? String(shown(visual)) : undefined;
+  });
+
+  // The line is dashed out to its length and the dash slid in; its arrowheads wait until it is whole.
+  function animate(visual: Visual, timing: KeyframeAnimationOptions): Animation[] {
+    const line = path?.querySelector<SVGPathElement>('.svelte-flow__edge-path');
+    if (!path || !line) return [];
+
+    const fade = [...(tag ? [tag.animate([{ opacity: String(shown(visual)) }], timing)] : [])];
+    if (visual.draw === undefined) return [path.animate([{ opacity: String(shown(visual)) }], timing), ...fade];
+
+    const length = line.getTotalLength();
+    const stroke = (draw: number): Keyframe => ({
+      strokeDasharray: `${length} ${length}`,
+      strokeDashoffset: String(length * (1 - draw)),
+      markerStart: 'none',
+      markerEnd: 'none',
+    });
+    const held = { opacity: String(visual.opacity ?? 1) };
+
+    return [
+      path.animate([held, held], timing),
+      line.animate([stroke(board.layer.get(id)?.draw ?? 1), stroke(visual.draw)], timing),
+      ...fade,
+    ];
+  }
+
+  $effect(() => board.layer.attach(id, { animate, element: () => undefined }));
+
   const editOnDoubleClick = (element: HTMLElement): (() => void) => on(element, 'dblclick', () => (editing = true));
 </script>
 
 {#if geometry}
-  <BaseEdge path={geometry.path} {style} {markerStart} {markerEnd} />
+  <g bind:this={path} style:opacity>
+    <BaseEdge path={geometry.path} {style} {markerStart} {markerEnd} />
+  </g>
   <EdgeLabel x={geometry.labelX} y={geometry.labelY}>
-    <div class="label" class:empty={!label && !editing} {@attach editOnDoubleClick}>
-      {#if editing}
-        <InPlaceEditor value={label} multiline={false} oncommit={commit} />
-      {:else}
-        {interpolate(label, board.vars) || '·'}
-      {/if}
+    <div bind:this={tag} style:opacity>
+      <div class="label" class:empty={!label && !editing} {@attach editOnDoubleClick}>
+        {#if editing}
+          <InPlaceEditor value={label} multiline={false} oncommit={commit} />
+        {:else}
+          {interpolate(label, board.vars) || '·'}
+        {/if}
+      </div>
     </div>
   </EdgeLabel>
 {/if}

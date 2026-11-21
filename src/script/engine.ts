@@ -9,7 +9,7 @@ import {
   type VmCallResult,
 } from 'quickjs-emscripten-core';
 import type { Canvas } from '../canvas/types.ts';
-import { installApi, slot, type Effect, type Host, type Registry } from './api.ts';
+import { installApi, LANDING, slot, type Effect, type Host, type Landing, type Motion, type Registry } from './api.ts';
 
 // A handler runs on the page's thread, so `while (true) {}` would freeze the tab without this.
 export const DEADLINE_MS = 50;
@@ -18,6 +18,17 @@ const STACK_LIMIT = 512 * 1024;
 
 // Applies one script's effects to the document and says why it refused, if it did.
 export type Commit = (effects: Effect[]) => string | null;
+
+// Plays what scripts ask to see, off the document; `clear` undoes everything one script showed.
+export interface Animator {
+  // Settles once the motion lands; never, if it is cleared or loops.
+  play(script: string, motion: Motion): Promise<void>;
+  clear(script: string): void;
+  // Runs a landed motion's `.then` inside a commit, the way a click handler runs.
+  resume(run: (commit: Commit) => void): void;
+}
+
+const still: Animator = { play: () => new Promise(() => {}), clear() {}, resume() {} };
 
 interface Run extends Registry {
   vm: QuickJSContext;
@@ -33,7 +44,7 @@ interface Loaded {
 
 const quickjs = memoizePromiseFactory(() => newQuickJSWASMModuleFromVariant(variant));
 
-export const newScriptEngine = async (): Promise<ScriptEngine> => new ScriptEngine(await quickjs());
+export const newScriptEngine = async (animator = still): Promise<ScriptEngine> => new ScriptEngine(await quickjs(), animator);
 
 const nowSecs = (): number => Math.floor(Date.now() / 1000);
 
@@ -42,7 +53,14 @@ function drop(run: Run | null): void {
 
   for (const handler of [...run.clicks.values()].flat()) handler.dispose();
   for (const timer of run.timers) timer.handler.dispose();
+  for (const landing of run.landings.values()) for (const { callback } of landing.waiters) callback?.dispose();
   run.vm.dispose();
+}
+
+function landingOf(run: Run, value: QuickJSHandle): Landing | undefined {
+  if (run.vm.typeof(value) !== 'object' || run.vm.dump(value) === null) return undefined;
+
+  return run.vm.getProp(value, LANDING).consume((id) => (run.vm.typeof(id) === 'number' ? run.landings.get(run.vm.getNumber(id)) : undefined));
 }
 
 function describe(name: string, thrown: { name?: string; message?: string; stack?: string } | unknown): string {
@@ -58,12 +76,14 @@ function describe(name: string, thrown: { name?: string; message?: string; stack
 
 // One runtime per open board; each script gets its own context, so a broken one disables only itself.
 export class ScriptEngine {
-  readonly host: Host = { effects: [], env: { at: 0, colors: [], data: new Map() } };
+  readonly host: Host = { effects: [], motions: [], env: { at: 0, colors: [], data: new Map() } };
   private readonly runtime: QuickJSRuntime;
   private readonly scripts = new Map<string, Loaded>();
+  private readonly animator: Animator;
   private deadline = 0;
 
-  constructor(module: QuickJSWASMModule) {
+  constructor(module: QuickJSWASMModule, animator: Animator) {
+    this.animator = animator;
     this.runtime = module.newRuntime();
     this.runtime.setMemoryLimit(MEMORY_LIMIT);
     this.runtime.setMaxStackSize(STACK_LIMIT);
@@ -76,6 +96,7 @@ export class ScriptEngine {
       if (name in wanted) continue;
 
       drop(loaded.run);
+      this.animator.clear(name);
       this.scripts.delete(name);
     }
 
@@ -144,12 +165,17 @@ export class ScriptEngine {
   private compile(name: string, source: string, old: Run | null, commit: Commit): void {
     this.host.env.at = nowSecs();
     const vm = this.runtime.newContext();
-    const run: Run = { vm, clicks: new Map(), timers: [] };
+    const run: Run = { vm, clicks: new Map(), timers: [], landings: new Map() };
     installApi(vm, run, this.host);
 
     const error = this.call(name, vm, () => vm.evalCode(source, name)) ?? this.flush(commit);
     const [kept, dropped] = error ? [old, run] : [run, old];
     drop(dropped);
+    if (error) this.host.motions.length = 0;
+    else {
+      this.animator.clear(name);
+      this.play(name, run);
+    }
     this.scripts.set(name, { source, broken: error, error: null, run: kept });
   }
 
@@ -161,6 +187,7 @@ export class ScriptEngine {
       failed = this.call(name, run.vm, () => run.vm.callFunction(handler, run.vm.undefined)) ?? failed;
     }
     const applied = this.flush(commit);
+    this.play(name, run);
 
     return failed ?? applied;
   }
@@ -179,6 +206,55 @@ export class ScriptEngine {
     result.error.dispose();
 
     return describe(name, thrown);
+  }
+
+  private play(name: string, run: Run): void {
+    for (const { motion, landing } of this.host.motions.splice(0)) {
+      this.animator.play(name, motion).then(
+        () => this.land(name, run, landing),
+        () => {},
+      );
+    }
+  }
+
+  private land(name: string, run: Run, landing: Landing): void {
+    this.animator.resume((commit) => {
+      const loaded = this.scripts.get(name);
+      if (loaded?.run !== run) return;
+
+      const failed = this.runWaiters(name, run, landing);
+      const applied = this.flush(commit);
+      this.play(name, run);
+      loaded.error = failed ?? applied;
+    });
+  }
+
+  // A callback that returns another landing passes its own `next` on to wait for that one.
+  private runWaiters(name: string, run: Run, landing: Landing): string | null {
+    run.landings.delete(landing.id);
+    let failed: string | null = null;
+
+    for (const { callback, next } of landing.waiters.splice(0)) {
+      if (!callback) {
+        failed = this.runWaiters(name, run, next) ?? failed;
+        continue;
+      }
+
+      this.deadline = Date.now() + DEADLINE_MS;
+      const result = run.vm.callFunction(callback, run.vm.undefined);
+      callback.dispose();
+      if (result.error) {
+        failed = describe(name, run.vm.dump(result.error));
+        result.error.dispose();
+        continue;
+      }
+
+      const chained = result.value.consume((value) => landingOf(run, value));
+      if (chained) chained.waiters.push({ callback: null, next });
+      else failed = this.runWaiters(name, run, next) ?? failed;
+    }
+
+    return failed;
   }
 
   // Effects land after the handler returns, as one document change per script.

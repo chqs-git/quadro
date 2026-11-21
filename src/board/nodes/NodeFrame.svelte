@@ -1,3 +1,12 @@
+<script lang="ts" module>
+  // Registered so a tweened colour interpolates instead of flipping at the halfway mark.
+  try {
+    CSS.registerProperty({ name: '--node-fill', syntax: '<color>', inherits: true, initialValue: 'transparent' });
+  } catch {
+    // Already registered by an earlier copy of this module (hot reload).
+  }
+</script>
+
 <script lang="ts">
   import type { Snippet } from 'svelte';
   import { Handle, NodeResizer, Position } from '@xyflow/svelte';
@@ -5,6 +14,7 @@
   import { paint, PRIMARY, SECONDARY, TEXT } from '../../canvas/paint.ts';
   import { strokeScale, dashPattern, outlineColor, textColor, fontRole, textAlign } from '../../canvas/style.ts';
   import { sidesPolygon, sidesInset } from '../../core.ts';
+  import type { Visual } from '../../script/api.ts';
   import { useBoard } from '../context.ts';
   import { fontOfRole, fontStack } from '../theme.ts';
 
@@ -53,26 +63,53 @@
       : '',
   );
   const inset = $derived(shaped ? sidesInset(node.sides) : 0);
+
+  let frame: HTMLElement;
+  const keyframe = (visual: Visual): Keyframe => ({
+    ...(visual.x !== undefined || visual.y !== undefined
+      ? { translate: `${(visual.x ?? node.x) - node.x}px ${(visual.y ?? node.y) - node.y}px` }
+      : {}),
+    ...(visual.scale !== undefined ? { scale: String(visual.scale) } : {}),
+    ...(visual.opacity !== undefined ? { opacity: String(visual.opacity) } : {}),
+    ...(visual.color !== undefined && !bare ? { '--node-fill': fade(paint(visual.color, SECONDARY, slotCount)) } : {}),
+  });
+  const shown = $derived.by(() => {
+    const visual = board.layer.get(node.id);
+
+    return visual ? keyframe(visual) : {};
+  });
+
+  $effect(() =>
+    board.layer.attach(node.id, {
+      animate: (visual, timing) => (frame ? [frame.animate([keyframe(visual)], timing)] : []),
+      element: () => frame,
+    }),
+  );
 </script>
 
 <div
+  bind:this={frame}
   class="frame"
   class:emphasized
   class:pixel={board.theme.pixelFonts.has(font)}
   style:color={ink}
   style:font-family={fontStack(font)}
   style:text-align={textAlign(node)}
+  style:translate={shown.translate}
+  style:scale={shown.scale}
+  style:opacity={shown.opacity}
+  style:--node-fill={shown['--node-fill'] ?? fill}
 >
   <svg class="shape" viewBox="0 0 {boxWidth} {boxHeight}" preserveAspectRatio="none">
     {#if shaped}
-      <polygon {points} fill={fill} stroke={outline} stroke-width={stroke} stroke-dasharray={dashPattern(node)} />
+      <polygon {points} style:fill={bare ? 'none' : 'var(--node-fill)'} stroke={outline} stroke-width={stroke} stroke-dasharray={dashPattern(node)} />
     {:else}
       <rect
         x={stroke / 2}
         y={stroke / 2}
         width={Math.max(0, boxWidth - stroke)}
         height={Math.max(0, boxHeight - stroke)}
-        fill={fill}
+        style:fill={bare ? 'none' : 'var(--node-fill)'}
         stroke={outline}
         stroke-width={stroke}
         stroke-dasharray={dashPattern(node)}

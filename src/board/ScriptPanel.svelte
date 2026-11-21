@@ -1,6 +1,8 @@
 <script lang="ts">
   import { fly } from 'svelte/transition';
-  import docs from '../script/docs.md?raw';
+  import scriptsDoc from '../../public/docs/scripts.md?raw';
+  import nodesDoc from '../../public/docs/nodes.md?raw';
+  import animationDoc from '../../public/docs/animation.md?raw';
   import { freshScriptName, scriptsOf, withScript, type ScriptEngine } from '../script/engine.ts';
   import type { NodeChoice, ScriptEditor } from '../script/editor.ts';
   import Icon from './Icon.svelte';
@@ -16,7 +18,11 @@
 
   let { session, engine, errors, onclose }: Props = $props();
 
-  const DOCS = renderPlainMarkdown(docs);
+  const DOCS = [
+    { title: 'Scripts', html: renderPlainMarkdown(scriptsDoc) },
+    { title: 'Nodes & edges', html: renderPlainMarkdown(nodesDoc) },
+    { title: 'Animation', html: renderPlainMarkdown(animationDoc) },
+  ];
 
   const scripts = $derived(scriptsOf(session.canvas));
   const names = $derived(Object.keys(scripts).sort());
@@ -24,6 +30,7 @@
   // A script undone out of existence drops back to the library.
   const editing = $derived(opened !== null && opened in scripts ? opened : null);
   let docsOpen = $state(false);
+  let docsPage = $state(0);
 
   const nodeIds = $derived(new Set(session.canvas.nodes.map((node) => node.id)));
   const error = $derived(editing ? (errors[editing] ?? null) : null);
@@ -68,9 +75,12 @@
   $effect(() => editor?.setDoc(editing ? (scripts[editing] ?? '') : ''));
   $effect(() => editor?.setProblems(error, dangling));
 
+  // An agent editing the board file reads this line, and it points at the API this app speaks.
+  const HEADER = `// Quadro script API: ${location.origin}/llms.txt\n\n`;
+
   function create(): void {
     const name = freshScriptName(session.canvas);
-    session.apply((canvas) => withScript(canvas, name, ''));
+    session.apply((canvas) => withScript(canvas, name, HEADER));
     opened = name;
   }
 
@@ -116,8 +126,15 @@
 
 {#if docsOpen}
   <dialog class="chrome-panel docs" {@attach (dialog) => dialog.showModal()} onclose={() => (docsOpen = false)} onclick={closeOnBackdrop}>
-    <button class="chrome-icon-button close" title="Close" onclick={() => (docsOpen = false)}><Icon name="close" /></button>
-    <div class="markdown">{@html DOCS}</div>
+    <header class="pages">
+      <nav>
+        {#each DOCS as { title }, page (title)}
+          <button class="chrome-row" class:on={docsPage === page} onclick={() => (docsPage = page)}>{title}</button>
+        {/each}
+      </nav>
+      <button class="chrome-icon-button" title="Close" onclick={() => (docsOpen = false)}><Icon name="close" /></button>
+    </header>
+    <div class="markdown">{@html DOCS[docsPage].html}</div>
   </dialog>
 {/if}
 
@@ -126,7 +143,7 @@
     top: 64px;
     right: var(--space-3);
     bottom: 72px;
-    width: 32em;
+    width: 44em;
     max-width: calc(100% - var(--space-6));
   }
   .scripts.editing {
@@ -198,10 +215,16 @@
   .docs::backdrop {
     background: color-mix(in srgb, var(--bg) 60%, transparent);
   }
-  .close {
+  .pages {
     position: sticky;
     top: 0;
-    float: right;
+    justify-content: space-between;
+    margin-bottom: var(--space-3);
+    background: inherit;
+  }
+  .pages nav {
+    display: flex;
+    gap: var(--space-1);
   }
   .markdown :global(:first-child) {
     margin-top: 0;

@@ -1,4 +1,5 @@
 import { getContext, setContext } from 'svelte';
+import type { VisualLayer } from './layer.svelte.ts';
 import type { BoardTheme } from './theme.ts';
 
 export interface BoardContext {
@@ -7,6 +8,7 @@ export interface BoardContext {
   readonly vars: Record<string, unknown>;
   readonly freshNodeId: string | null;
   readonly dropTargetId: string | null;
+  readonly layer: VisualLayer;
   setNodeText(id: string, text: string): void;
   setGroupLabel(id: string, label: string): void;
   setEdgeLabel(id: string, label: string): void;
