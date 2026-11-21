@@ -9,6 +9,7 @@
   --surface: color-mix(in srgb, var(--fg) 7%, var(--bg));
   --field: color-mix(in srgb, var(--fg) 12%, var(--bg));
   --hover: color-mix(in srgb, var(--fg) 10%, transparent);
+  --stripe: color-mix(in srgb, var(--fg) 2%, transparent);
   --selected: color-mix(in srgb, var(--accent) 24%, transparent);
   --edge: color-mix(in srgb, var(--fg) 18%, transparent);
   --warn: #e0af68;
@@ -38,6 +39,12 @@
     --fast: 0ms;
     --slow: 0ms;
   }
+}
+
+/* On every element, so each scrollbar resolves the theme it sits in: panels, popups, the editor. */
+* {
+  scrollbar-width: thin;
+  scrollbar-color: var(--edge) transparent;
 }
 
 body {
@@ -131,12 +138,6 @@ input:focus-visible {
 
 .chrome-row.square {
   justify-content: center;
-}
-
-.chrome-list,
-.chrome-menu {
-  scrollbar-width: thin;
-  scrollbar-color: var(--edge) transparent;
 }
 
 .chrome-list {

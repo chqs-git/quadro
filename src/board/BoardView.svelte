@@ -28,6 +28,12 @@
   let dataVars = $state<Record<string, unknown>>({});
   let path = $state<string[]>([]);
   let notice = $state('');
+
+  // A notice given a lifetime leaves on its own, unless something newer has replaced it.
+  function notify(message: string, forMs?: number): void {
+    notice = message;
+    if (forMs) setTimeout(() => notice === message && (notice = ''), forMs);
+  }
   let error = $state('');
 
   $effect(() => {
@@ -115,13 +121,14 @@
         {session}
         {theme}
         {vars}
+        data={dataVars}
         {path}
         agents={home.kind === 'folder'}
         onboards={onclose}
         {onopenboard}
         ondownload={download}
         onimport={importChosen}
-        notify={(message) => (notice = message)}
+        {notify}
       />
     </SvelteFlowProvider>
     <ConflictNotice {session} />

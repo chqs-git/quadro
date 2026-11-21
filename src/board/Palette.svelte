@@ -9,6 +9,9 @@
   ];
 
   // A touch screen has no middle button or trackpad to pan with, so it starts on pan.
+  // The right-hand panels share the edge, so one is open at a time.
+  export type Panel = 'theme' | 'scripts' | null;
+
   export const startingTool = (): Tool => (matchMedia('(pointer: coarse)').matches ? 'pan' : 'select');
 </script>
 
@@ -17,18 +20,25 @@
 
   interface Props {
     tool: Tool;
-    themeOpen: boolean;
+    panel: Panel;
   }
 
-  let { tool = $bindable(), themeOpen = $bindable() }: Props = $props();
+  let { tool = $bindable(), panel = $bindable() }: Props = $props();
+
+  const toggle = (which: Panel): void => {
+    panel = panel === which ? null : which;
+  };
 </script>
 
 <nav class="palette">
   {#each TOOLS as { tool: each, title } (each)}
     <button class="chrome-icon-button" class:on={tool === each} {title} onclick={() => (tool = each)}><Icon name={each} /></button>
   {/each}
-  <button class="chrome-icon-button" class:on={themeOpen} title="Theme: the board’s colours and fonts" onclick={() => (themeOpen = !themeOpen)}>
+  <button class="chrome-icon-button" class:on={panel === 'theme'} title="Theme: the board’s colours and fonts" onclick={() => toggle('theme')}>
     <Icon name="theme" />
+  </button>
+  <button class="chrome-icon-button" class:on={panel === 'scripts'} title="Scripts: what clicks and clocks do on this board" onclick={() => toggle('scripts')}>
+    <Icon name="script" />
   </button>
 </nav>
 
