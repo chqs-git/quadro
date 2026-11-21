@@ -2,7 +2,8 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { applyEffects, loadCoreSync, now } from '../src/core.ts';
-import { newScriptEngine, type Commit } from '../src/script/engine.ts';
+import { newScriptEngine, type Animator, type Commit } from '../src/script/engine.ts';
+import type { Motion } from '../src/script/api.ts';
 import type { Canvas } from '../src/canvas/types.ts';
 
 loadCoreSync(readFileSync('core-wasm/pkg/core_wasm_bg.wasm'));
@@ -164,5 +165,135 @@ test("kitchen-sink's five behave as they did in Rhai", async () => {
   engine.tick(at + 5, b.commit);
   assert.equal(node(b.doc, '7e1c0ff5a9d34b62').text, '# pooooong');
   assert.ok(b.commits > commits);
+  engine.dispose();
+});
+
+// Motions land only when the test says so, and `.then` work commits to `b`.
+function recorder(commit: () => Commit = () => () => null) {
+  const played: [string, Motion][] = [];
+  const cleared: string[] = [];
+  const landers: (() => void)[] = [];
+  const animator: Animator = {
+    play: (script, motion) => {
+      played.push([script, motion]);
+
+      return new Promise((done) => landers.push(done));
+    },
+    clear: (script) => void cleared.push(script),
+    resume: (run) => run(commit()),
+  };
+  // Lands the `at`th motion played, then lets the engine's `.then` run.
+  const land = async (at: number): Promise<void> => {
+    landers[at]();
+    await new Promise((done) => setTimeout(done));
+  };
+
+  return { ...animator, played, cleared, land };
+}
+
+test('animation never writes the document; a timed move hands over its one write', async () => {
+  const animator = recorder();
+  const engine = await newScriptEngine(animator);
+  const b = board('n');
+  engine.load(
+    {
+      main: `pulse("n");
+tween("n", { opacity: 0.5, color: "primary" }, 300, { easing: "ease-in", repeat: Infinity, alternate: true });
+on_click("n", () => move_node("n", 40, 80, { ms: 200 }));`,
+    },
+    b.commit,
+  );
+  engine.fire('n', b.commit);
+
+  assert.deepEqual(engine.errors(), {});
+  assert.equal(b.commits, 0);
+  assert.deepEqual(
+    animator.played.map(([, motion]) => motion.to),
+    [{ scale: 1.08 }, { opacity: 0.5, color: '1' }, { x: 40, y: 80 }],
+  );
+  assert.equal(animator.played[1][1].iterations, Infinity);
+  assert.deepEqual(animator.played[2][1].then, { kind: 'move', node: 'n', x: 40, y: 80 });
+
+  engine.fire('n', b.commit);
+  engine.load({ main: 'move_node("n", 1, 2)' }, b.commit);
+  assert.equal(node(b.doc, 'n').x, 1);
+  assert.deepEqual(animator.cleared, ['main', 'main']);
+  engine.load({}, b.commit);
+  assert.deepEqual(animator.cleared, ['main', 'main', 'main']);
+  engine.dispose();
+});
+
+test('a bad tween is an error, and shows nothing', async () => {
+  const animator = recorder();
+  const engine = await newScriptEngine(animator);
+  engine.load({ main: 'tween("n", { width: 3 }, 100)' }, board('n').commit);
+
+  assert.match(engine.errors().main, /width is not x, y, opacity, scale, color or draw/);
+  assert.deepEqual(animator.played, []);
+  engine.dispose();
+});
+
+test('.then runs once a motion lands, and a returned motion holds the next link until it lands too', async () => {
+  const b = board('a', 'c');
+  const animator = recorder(() => b.commit);
+  const engine = await newScriptEngine(animator);
+  engine.load(
+    {
+      main: `on_click("a", () => tween("a", { opacity: 0 }, 100)
+  .then(() => { add_node({ id: "n", type: "text", text: "New", x: 0, y: 0, width: 10, height: 10 }); return tween("n", { opacity: 1 }, 100); })
+  .then(() => add_edge({ id: "e", fromNode: "a", toNode: "n" }))
+  .then(() => { remove_edge("e"); remove_node("c"); }));`,
+    },
+    b.commit,
+  );
+  engine.fire('a', b.commit);
+  assert.equal(animator.played.length, 1);
+
+  await animator.land(0);
+  assert.equal(node(b.doc, 'n').text, 'New');
+  // The add's own fade: hidden at once, then shown; the callback's tween comes after.
+  assert.deepEqual(
+    animator.played.slice(1).map(([, motion]) => [motion.to, motion.ms]),
+    [
+      [{ opacity: 0, scale: 0.9 }, 0],
+      [{ opacity: 1, scale: 1 }, 300],
+      [{ opacity: 1 }, 100],
+    ],
+  );
+  assert.equal(b.doc.edges.length, 0);
+
+  await animator.land(3);
+  assert.equal(b.doc.edges.length, 1);
+  assert.deepEqual(
+    animator.played.slice(4).map(([, motion]) => motion.to),
+    [{ draw: 0 }, { draw: 1 }],
+  );
+  // `add_edge` returned its fade, so the last link waits for it.
+  await animator.land(5);
+  assert.deepEqual(engine.errors(), {});
+  assert.deepEqual(b.doc.edges, []);
+  assert.deepEqual(b.doc.nodes.map((each) => each.id), ['a', 'n']);
+  engine.dispose();
+});
+
+test('a throw inside .then is the script\'s error, and adds and removes are idempotent', async () => {
+  const b = board('a');
+  const animator = recorder(() => b.commit);
+  const engine = await newScriptEngine(animator);
+  engine.load(
+    {
+      main: `remove_node("gone"); remove_edge("gone");
+add_node({ id: "a", type: "text", text: "replaced", x: 0, y: 0, width: 10, height: 10 }, { ms: 0 });
+tween("a", { scale: 2 }, 10).then(() => { throw new Error("after") });`,
+    },
+    b.commit,
+  );
+  assert.deepEqual(engine.errors(), {});
+  assert.equal(node(b.doc, 'a').text, 'replaced');
+
+  // `{ ms: 0 }` plays no fade, so the tween is the second motion.
+  assert.deepEqual(animator.played[0][1].to, {});
+  await animator.land(1);
+  assert.match(engine.errors().main, /after/);
   engine.dispose();
 });

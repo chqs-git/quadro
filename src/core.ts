@@ -111,6 +111,8 @@ export function edgeEnds(from: Rect, fromSide: Side | undefined, to: Rect, toSid
 
 export const now = (format: string, at: number): string => wasm.now(format, at);
 
+export const slotNamed = (color: string): string => wasm.slot_named(color);
+
 export function applyEffects(canvas: Canvas, effects: unknown[]): { canvas: Canvas | null; error: string | null } {
   return JSON.parse(wasm.apply_effects(JSON.stringify(canvas), JSON.stringify(effects)));
 }

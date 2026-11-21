@@ -1,0 +1,11 @@
+# Quadro
+
+> Quadro boards are JSON Canvas `.canvas` files. A board's scripts are JavaScript, stored as strings under `extboard.scripts` in the same file, keyed by name; they react to clicks and the clock and can change, build and animate the board.
+
+Edit a script by editing that string. The API is only what these pages list: no network, no DOM, no timers of their own.
+
+## Docs
+
+- [Scripts](/docs/scripts.md): events, reading the board, the basic writes and the limits every handler runs under
+- [Nodes & edges](/docs/nodes.md): adding and removing nodes and edges, node types and their fields
+- [Animation](/docs/animation.md): tween, pulse, sliding moves, how added nodes and edges appear, and chaining steps with `.then`

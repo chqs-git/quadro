@@ -21,10 +21,12 @@ A script is JavaScript that runs on this board. It reaches the board and nothing
 |---|---|
 | `set_text(id, markdown)` | the node's text, if it is a text node |
 | `set_color(id, color)` | `"1"`–`"6"`, a role like `"primary"`, `"#rrggbb"`, or `""` to clear |
-| `move_node(id, x, y)` | top-left, in board coordinates |
+| `move_node(id, x, y)` | top-left, in board coordinates; **Animation** has the sliding kind |
 | `resize_node(id, w, h)` | both above zero |
 | `set_theme(name)` | a preset: `"dracula-dark"`, `"tokyo-night-light"`, `"light"` |
 | `set_var(name, value)` | every `{{name}}` on the board, in one write |
+
+Adding and removing nodes and edges is on **Nodes & edges**.
 
 Writes land together once the handler returns, as one change. A write the board refuses, like `set_text` on an image, shows as this script's error.
 

@@ -20,6 +20,8 @@ export class BoardSession {
   private saveTimer: ReturnType<typeof setTimeout> | undefined;
   private stopWatching: () => void;
   private coalescing: string | null = null;
+  // Not `status`: an edit during a save sets that back to 'pending' while the write is still in flight.
+  private saving: Promise<void> | null = null;
 
   constructor(root: FileSystemDirectoryHandle, id: string, stored: StoredBoard) {
     this.root = root;
@@ -101,7 +103,14 @@ export class BoardSession {
     this.saveTimer = setTimeout(() => void this.save(), SAVE_DELAY_MS);
   }
 
-  private async save(): Promise<void> {
+  // One save at a time; edits that land meanwhile are picked up when it finishes.
+  private save(): Promise<void> {
+    this.saving ??= this.write().finally(() => (this.saving = null));
+
+    return this.saving;
+  }
+
+  private async write(): Promise<void> {
     this.status = 'saving';
     const saving = this.canvas;
 
@@ -127,15 +136,13 @@ export class BoardSession {
     }
   }
 
-  private isSaving(): boolean {
-    return this.status === 'saving';
-  }
-
   private async checkOutside(): Promise<void> {
-    if (this.isSaving() || this.conflict) return;
+    if (this.saving || this.conflict) return;
 
+    const base = this.baseRev;
     const theirs = await readBoard(this.root, this.id).catch(() => null);
-    if (!theirs || theirs.rev === this.baseRev || this.isSaving()) return;
+    // A save that started or finished during the read makes what it read stale.
+    if (!theirs || theirs.rev === this.baseRev || this.saving || this.baseRev !== base) return;
 
     if (this.status === 'pending' || this.status === 'failed') {
       this.conflict = theirs;

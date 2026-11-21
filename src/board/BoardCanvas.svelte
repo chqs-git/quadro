@@ -28,6 +28,7 @@
   import { enclosingGroups, joiningGroup, withDescendants } from '../canvas/groups.ts';
   import { withFont, withFontAdded } from '../canvas/palette.ts';
   import { applyEffects, freshId, setFonts, themePanel } from '../core.ts';
+  import type { Effect } from '../script/api.ts';
   import { newScriptEngine, scriptsOf, type Commit, type ScriptEngine } from '../script/engine.ts';
   import { createInnerBoard } from '../storage/boards.ts';
   import { isFontFile, uploadFile } from '../storage/transfer.ts';
@@ -35,6 +36,7 @@
   import { provideBoard } from './context.ts';
   import { CAPTION_SIZE, caption, fitted, imageSize } from './drop.ts';
   import { dataFiles } from './vars.ts';
+  import { VisualLayer } from './layer.svelte.ts';
   import { absoluteRect, toFlowEdges, toFlowNodes, type FlowEdge, type FlowNode } from './mapping.ts';
   import type { BoardSession } from './session.svelte.ts';
   import type { BoardTheme } from './theme.ts';
@@ -99,12 +101,24 @@
   let scriptErrors: Record<string, string> = $state.raw({});
   let fedData: Record<string, unknown> | null = null;
 
+  // A timed `move_node` lands here once it arrives.
+  function writeLanded(effect: Effect): void {
+    session.apply((canvas) => {
+      const applied = applyEffects(canvas, [effect]);
+      if (applied.error) notify(applied.error, SCRIPT_NOTICE_MS);
+
+      return applied.canvas ?? canvas;
+    });
+  }
+  const layer = new VisualLayer(writeLanded, (run) => runScripts(run));
+
   $effect(() => {
     const canvas = session.canvas;
     const slotCount = theme.colors.length;
 
     nodes = toFlowNodes(canvas, untrack(() => nodes));
     edges = toFlowEdges(canvas, slotCount, untrack(() => edges));
+    untrack(() => layer.keep(new Set([...canvas.nodes, ...canvas.edges].map((item) => item.id))));
 
     if (reselect) {
       const chosen = reselect;
@@ -118,7 +132,7 @@
     let alive = true;
     let made: ScriptEngine | null = null;
 
-    newScriptEngine()
+    newScriptEngine(layer)
       .then((created) => {
         made = created;
         if (alive) engine = created;
@@ -249,6 +263,7 @@
     get dropTargetId() {
       return dropTargetId;
     },
+    layer,
     setNodeText: (id, text) => session.apply((canvas) => setNodeText(canvas, id, text)),
     setGroupLabel: (id, label) => session.apply((canvas) => setGroupLabel(canvas, id, label)),
     setEdgeLabel: (id, label) => session.apply((canvas) => setEdgeLabel(canvas, id, label)),
