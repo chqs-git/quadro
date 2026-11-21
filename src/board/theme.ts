@@ -1,5 +1,7 @@
 import type { ResolvedTheme } from '../core.ts';
 import { bytesOf } from '../storage/assets.ts';
+import { isFontFile } from '../storage/transfer.ts';
+import { DEFAULT_FONT } from '../canvas/palette.ts';
 
 export interface BoardTheme {
   colors: string[];
@@ -7,9 +9,7 @@ export interface BoardTheme {
   pixelFonts: ReadonlySet<string>;
 }
 
-const DEFAULT_FONT = 'JetBrains Mono';
 const PIXEL_FONT_BYTES = 75 * 1024;
-const FONT_FILE = /\.(ttf|otf|woff2?)$/i;
 
 const loadedFontBytes = new Map<string, number>();
 
@@ -25,7 +25,7 @@ async function loadFontFile(root: FileSystemDirectoryHandle, path: string): Prom
 }
 
 export async function loadBoardTheme(root: FileSystemDirectoryHandle, resolved: ResolvedTheme): Promise<BoardTheme> {
-  const files = resolved.library.filter((name) => FONT_FILE.test(name));
+  const files = resolved.library.filter(isFontFile);
 
   await Promise.all(files.map((path) => loadFontFile(root, path).catch((error) => console.warn('font', path, error))));
   const pixelFonts = new Set(files.filter((path) => (loadedFontBytes.get(path) ?? Infinity) < PIXEL_FONT_BYTES));

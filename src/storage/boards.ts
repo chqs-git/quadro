@@ -1,7 +1,7 @@
-import { rev, format, validate, untitled } from '../core.ts';
+import { rev, format, validate, untitled, childOf, innerId, isSpaceId, reparented } from '../core.ts';
 import type { Canvas } from '../canvas/types.ts';
 import { parentOf } from '../canvas/parent.ts';
-import { readFile, writeFile, fileExists, listFileNames } from './files.ts';
+import { readFile, writeFile, fileExists, listFileNames, removeFile } from './files.ts';
 
 export interface StoredBoard {
   canvas: Canvas;
@@ -23,15 +23,16 @@ export async function listBoards(root: FileSystemDirectoryHandle): Promise<strin
 export interface ListedBoard {
   id: string;
   parent: string | null;
+  canvas?: Canvas;
 }
 
 export async function listBoardsWithParents(root: FileSystemDirectoryHandle): Promise<ListedBoard[]> {
   return Promise.all(
     (await listBoards(root)).map(async (id) => {
-      const text = await (await readFile(root, boardFile(id)))?.text();
-
       try {
-        return { id, parent: text ? parentOf(JSON.parse(text)) : null };
+        const { canvas } = await readBoard(root, id);
+
+        return { id, parent: parentOf(canvas), canvas };
       } catch {
         return { id, parent: null };
       }
@@ -91,5 +92,57 @@ export async function createBoard(root: FileSystemDirectoryHandle): Promise<stri
 
       return id;
     }
+  }
+}
+
+// A board called `name` inside `parent`, starting in its parent's themes.
+export async function createInnerBoard(root: FileSystemDirectoryHandle, parent: string, name: string): Promise<string> {
+  const id = innerId(parent, name);
+  if (!isSpaceId(name) || !isSpaceId(id)) throw new Error(`${name} is not a usable name`);
+  if (await fileExists(root, boardFile(id))) throw new Error(`${name} already exists here`);
+
+  await writeBoard(root, id, childOf(parent, (await readBoard(root, parent)).canvas));
+
+  return id;
+}
+
+// The boards made inside `from` follow it; a link to it elsewhere is left dangling.
+export async function renameBoard(root: FileSystemDirectoryHandle, from: string, to: string): Promise<void> {
+  if (!isSpaceId(to)) throw new Error(`${to} is not a usable name`);
+  if (from === to) return;
+  if (await fileExists(root, boardFile(to))) throw new Error(`${to} already exists`);
+
+  const file = await readFile(root, boardFile(from));
+  if (!file) throw new Error(`no board ${from}`);
+
+  await writeFile(root, boardFile(to), file);
+  await removeFile(root, boardFile(from));
+
+  for (const child of await listBoards(root)) {
+    const moved = reparented((await readBoard(root, child)).canvas, from, to);
+    if (moved) await writeBoard(root, child, moved);
+  }
+}
+
+// Root first, ending at `id`; a cycle is the board alone.
+export async function boardPath(root: FileSystemDirectoryHandle, id: string): Promise<string[]> {
+  const path = [id];
+
+  for (let parent = await parentOfBoard(root, id); parent !== null; parent = await parentOfBoard(root, parent)) {
+    if (path.includes(parent)) return [id];
+
+    path.unshift(parent);
+  }
+
+  return path;
+}
+
+async function parentOfBoard(root: FileSystemDirectoryHandle, id: string): Promise<string | null> {
+  try {
+    const parent = parentOf((await readBoard(root, id)).canvas);
+
+    return parent !== null && (await fileExists(root, boardFile(parent))) ? parent : null;
+  } catch {
+    return null;
   }
 }

@@ -52,6 +52,49 @@ export const sidesInset = (sides: number | undefined): number => wasm.sides_inse
 
 export const resolveTheme = (canvas: Canvas): ResolvedTheme => JSON.parse(wasm.theme(JSON.stringify(canvas)));
 
+export const innerId = (parent: string, name: string): string => wasm.inner_id(parent, name);
+
+export const childOf = (parentId: string, parent: Canvas): Canvas => JSON.parse(wasm.child_of(parentId, JSON.stringify(parent)));
+
+export function reparented(canvas: Canvas, from: string, to: string): Canvas | null {
+  const moved = wasm.reparented(JSON.stringify(canvas), from, to);
+
+  return moved === undefined ? null : JSON.parse(moved);
+}
+
+export interface Theme {
+  name: string;
+  colors: string[];
+}
+
+export interface Fonts {
+  fonts?: string[];
+  text?: string[];
+}
+
+export interface ThemePanelState {
+  live: Theme;
+  presets: Theme[];
+  saved: Theme[];
+  fonts: Fonts;
+}
+
+export const themePanel = (canvas: Canvas): ThemePanelState => JSON.parse(wasm.theme_panel(JSON.stringify(canvas)));
+
+export const setTheme = (canvas: Canvas, theme: Theme): Canvas =>
+  JSON.parse(wasm.set_theme(JSON.stringify(canvas), JSON.stringify(theme)));
+
+export function saveTheme(canvas: Canvas, theme: Theme): Canvas | null {
+  const saved = wasm.save_theme(JSON.stringify(canvas), JSON.stringify(theme));
+
+  return saved === undefined ? null : JSON.parse(saved);
+}
+
+export const freshThemeName = (canvas: Canvas, from: string): string => wasm.fresh_theme_name(JSON.stringify(canvas), from);
+
+export const setFonts = (canvas: Canvas, fonts: Fonts): Canvas =>
+  JSON.parse(wasm.set_fonts(JSON.stringify(canvas), JSON.stringify(fonts)));
+
 const rectList = (rect: Rect): Float64Array => Float64Array.of(rect.x, rect.y, rect.width, rect.height);
 
 export function edgeEnds(from: Rect, fromSide: Side | undefined, to: Rect, toSide: Side | undefined): EdgeEnds {

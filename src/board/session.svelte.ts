@@ -19,6 +19,7 @@ export class BoardSession {
   private history = new UndoHistory();
   private saveTimer: ReturnType<typeof setTimeout> | undefined;
   private stopWatching: () => void;
+  private coalescing: string | null = null;
 
   constructor(root: FileSystemDirectoryHandle, id: string, stored: StoredBoard) {
     this.root = root;
@@ -29,20 +30,29 @@ export class BoardSession {
     this.stopWatching = watchBoard(root, id, () => void this.checkOutside());
   }
 
-  apply(edit: (canvas: Canvas) => Canvas): void {
+  // Applies sharing a `coalesce` key in a row are one undo step: a drag, not every frame of it.
+  apply(edit: (canvas: Canvas) => Canvas, coalesce: string | null = null): void {
     const edited = edit(this.canvas);
     if (edited === this.canvas) return;
 
-    this.history.record(this.canvas);
+    if (coalesce === null || coalesce !== this.coalescing) this.history.record(this.canvas);
+    this.coalescing = coalesce;
     this.replace(edited);
   }
 
+  // The gesture is over, so the next apply is a step of its own even under the same key.
+  settle(): void {
+    this.coalescing = null;
+  }
+
   undo(): void {
+    this.coalescing = null;
     const previous = this.history.undo(this.canvas);
     if (previous) this.replace(previous);
   }
 
   redo(): void {
+    this.coalescing = null;
     const next = this.history.redo(this.canvas);
     if (next) this.replace(next);
   }
