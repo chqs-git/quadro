@@ -14,6 +14,7 @@ A script is JavaScript that runs on this board. It reaches the board and nothing
 | `now(format)` | the instant this run is for: `"%a %H:%M"` is `"Wed 14:32"` |
 | `theme_color(slot)` | the board's palette as `"#rrggbb"`; 0 is the background |
 | `read_json(file)` | a file the board's data block names, as an object |
+| `get_var(name)` | a board var's value, or `undefined` |
 
 ### Writing
 
@@ -26,7 +27,7 @@ A script is JavaScript that runs on this board. It reaches the board and nothing
 | `set_theme(name)` | a preset: `"dracula-dark"`, `"tokyo-night-light"`, `"light"` |
 | `set_var(name, value)` | every `{{name}}` on the board, in one write |
 
-Adding and removing nodes and edges is on **Nodes & edges**.
+Adding and removing nodes and edges is on **Nodes & edges**; controls on the board's edge are on **Panels**.
 
 Writes land together once the handler returns, as one change. A write the board refuses, like `set_text` on an image, shows as this script's error.
 

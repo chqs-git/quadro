@@ -297,3 +297,62 @@ tween("a", { scale: 2 }, 10).then(() => { throw new Error("after") });`,
   assert.match(engine.errors().main, /after/);
   engine.dispose();
 });
+
+test('a bound slider writes its var, and the tween reads it back for its duration', async () => {
+  const played: Motion[] = [];
+  const animator: Animator = { play: (_, motion) => (played.push(motion), new Promise(() => {})), clear() {}, resume() {} };
+  const engine = await newScriptEngine(animator);
+  const b = board('n');
+  engine.load(
+    {
+      ui: `panel("Motion", [
+  { type: "slider", label: "Speed", min: 100, max: 2000, value: 600, bind: "speed" },
+  { type: "button", label: "Go", on_click: () => tween("n", { scale: 2 }, Number(get_var("speed"))) },
+]);`,
+    },
+    b.commit,
+  );
+
+  const [{ script, title, widgets }] = engine.panels();
+  assert.deepEqual(widgets.map((widget) => widget.type), ['slider', 'button']);
+
+  engine.act(script, title, 0, 1500, b.commit);
+  assert.deepEqual(b.doc.vars, { speed: '1500' });
+
+  engine.host.env.vars = b.doc.vars as Record<string, unknown>;
+  engine.act(script, title, 1, true, b.commit);
+  assert.equal(played.at(-1)?.ms, 1500);
+  engine.dispose();
+});
+
+test('a bad widget is an error row, on_change gets the value, and the same title replaces the panel', async () => {
+  const engine = await newScriptEngine();
+  const b = board('n');
+  engine.load(
+    {
+      ui: `const draw = (label) => panel("P", [
+  { type: "dial" },
+  { type: "slider", step: 0 },
+  "nope",
+  { type: "row", children: [{ type: "text", text: label }, { type: "input", on_change: (v) => draw(v) }] },
+]);
+draw("first");`,
+    },
+    b.commit,
+  );
+
+  const widgets = () => engine.panels()[0].widgets;
+  assert.equal(engine.panels().length, 1);
+  assert.deepEqual(
+    widgets().slice(0, 3).map((widget) => widget.type === 'error' && widget.message),
+    ['dial is not text, button, slider, toggle, input, select, row or column', 'step must be above 0', 'a widget must be an object'],
+  );
+
+  // The input's own handler replaces the panel it lives in, which must not free it mid-call.
+  engine.act('ui', 'P', 0, 'second', b.commit);
+  const row = widgets()[3];
+  assert.ok(row.type === 'row' && row.children[0].type === 'text' && row.children[0].text === 'second');
+  assert.equal(engine.panels().length, 1);
+  assert.deepEqual(engine.errors(), {});
+  engine.dispose();
+});

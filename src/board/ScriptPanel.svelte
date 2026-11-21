@@ -3,6 +3,7 @@
   import scriptsDoc from '../../public/docs/scripts.md?raw';
   import nodesDoc from '../../public/docs/nodes.md?raw';
   import animationDoc from '../../public/docs/animation.md?raw';
+  import panelsDoc from '../../public/docs/panels.md?raw';
   import { freshScriptName, scriptsOf, withScript, type ScriptEngine } from '../script/engine.ts';
   import type { NodeChoice, ScriptEditor } from '../script/editor.ts';
   import Icon from './Icon.svelte';
@@ -22,6 +23,7 @@
     { title: 'Scripts', html: renderPlainMarkdown(scriptsDoc) },
     { title: 'Nodes & edges', html: renderPlainMarkdown(nodesDoc) },
     { title: 'Animation', html: renderPlainMarkdown(animationDoc) },
+    { title: 'Panels', html: renderPlainMarkdown(panelsDoc) },
   ];
 
   const scripts = $derived(scriptsOf(session.canvas));

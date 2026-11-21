@@ -28,7 +28,7 @@
   import { enclosingGroups, joiningGroup, withDescendants } from '../canvas/groups.ts';
   import { withFont, withFontAdded } from '../canvas/palette.ts';
   import { applyEffects, freshId, setFonts, themePanel } from '../core.ts';
-  import type { Effect } from '../script/api.ts';
+  import type { Effect, Value } from '../script/api.ts';
   import { newScriptEngine, scriptsOf, type Commit, type ScriptEngine } from '../script/engine.ts';
   import { createInnerBoard } from '../storage/boards.ts';
   import { isFontFile, uploadFile } from '../storage/transfer.ts';
@@ -50,6 +50,7 @@
   import ShapePanel, { type Target } from './ShapePanel.svelte';
   import ThemePanel from './ThemePanel.svelte';
   import ScriptPanel from './ScriptPanel.svelte';
+  import ScriptPanels from './ScriptPanels.svelte';
   import ContextMenu, { type MenuItem } from './ContextMenu.svelte';
   import NamePrompt from './NamePrompt.svelte';
 
@@ -99,6 +100,7 @@
   const committedParents = $derived(enclosingGroups(session.canvas.nodes));
   let engine: ScriptEngine | null = $state.raw(null);
   let scriptErrors: Record<string, string> = $state.raw({});
+  let scriptPanels: ReturnType<ScriptEngine['panels']> = $state.raw([]);
   let fedData: Record<string, unknown> | null = null;
 
   // A timed `move_node` lands here once it arrives.
@@ -144,6 +146,7 @@
       alive = false;
       made?.dispose();
       engine = null;
+      scriptPanels = [];
     };
   });
 
@@ -153,6 +156,7 @@
     if (!running) return;
 
     running.host.env.colors = theme.colors;
+    running.host.env.vars = vars;
     session.apply((canvas) => {
       let next = canvas;
       run((effects) => {
@@ -168,6 +172,7 @@
     const errors = running.errors();
     for (const [name, error] of Object.entries(errors)) if (scriptErrors[name] !== error) notify(error, SCRIPT_NOTICE_MS);
     scriptErrors = errors;
+    scriptPanels = running.panels();
   }
 
   const scriptSources = $derived(JSON.stringify(scriptsOf(session.canvas)));
@@ -198,6 +203,10 @@
 
     return () => clearInterval(timer);
   });
+
+  // A slider's drag is one undo step, not every value it passed through.
+  const act = (script: string, title: string, action: number, value: Value): void =>
+    runScripts((commit) => engine?.act(script, title, action, value, commit), `panel:${script}:${title}:${action}`);
 
   function clickNode(id: string): void {
     if (engine?.handles(id)) runScripts((commit) => engine?.fire(id, commit));
@@ -585,6 +594,7 @@
   {#if target}
     <ShapePanel {session} {theme} {target} />
   {/if}
+  <ScriptPanels panels={scriptPanels} {vars} onact={act} onsettle={() => session.settle()} />
   {#if panel === 'theme'}
     <ThemePanel {session} />
   {:else if panel === 'scripts'}

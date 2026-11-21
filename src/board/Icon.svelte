@@ -18,6 +18,7 @@
     node: 'M3 4.5h10v7H3z',
     script: 'M5.5 4.5L2 8l3.5 3.5M10.5 4.5L14 8l-3.5 3.5',
     back: 'M10 3.5L5.5 8l4.5 4.5',
+    chevron: 'M4 6l4 4 4-4',
     file: 'M3.5 2.5h6l3 3v8h-9zM9.5 2.5v3h3',
     docs: 'M3.5 2.5h6l3 3v8h-9zM9.5 2.5v3h3M6 8.5h4M6 11h4',
     close: 'M4 4l8 8M12 4l-8 8',
