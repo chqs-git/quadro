@@ -105,7 +105,7 @@
     <button class="chrome-row square" title="Add a color" class:dim={live.colors.length >= MAX_COLORS} onclick={() => { const grown = resized(live, 1); if (grown) write(grown); }}><Icon name="plus" /></button>
     <button class="chrome-row square" title="Remove a color" class:dim={live.colors.length <= MIN_COLORS} onclick={() => { const shrunk = resized(live, -1); if (shrunk) write(shrunk); }}><Icon name="minus" /></button>
     <button class="chrome-row grow" class:dim={!unsaved} class:unsaved title="Save (⌘S)" onclick={keep}>Save</button>
-    <button class="chrome-row grow" class:dim={kind !== 'custom'} onclick={() => kind === 'custom' && (naming = freshThemeName(session.canvas, live.name))}>Clone</button>
+    <button class="chrome-row grow" title="New theme from these colors" onclick={() => (naming = freshThemeName(session.canvas, live.name))}>New</button>
   </div>
   </div>
 

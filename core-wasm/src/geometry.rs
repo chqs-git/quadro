@@ -11,11 +11,6 @@ pub fn sides_polygon(sides: u8) -> Vec<f32> {
 }
 
 #[wasm_bindgen]
-pub fn sides_inset(sides: Option<u8>) -> f32 {
-    extboard_core::sides_inset(extboard_core::sides_of(sides))
-}
-
-#[wasm_bindgen]
 pub fn side_facing(from: Vec<f64>, to: Vec<f64>) -> Result<String, JsError> {
     Ok(side_name(extboard_core::side_facing(&rect_node(&from)?, &rect_node(&to)?)).to_owned())
 }

@@ -1,6 +1,6 @@
 import { MarkerType, type Edge, type InternalNode, type Node } from '@xyflow/svelte';
 import type { Canvas, CanvasEdge, CanvasNode, NodeType, Rect } from '../canvas/types.ts';
-import { enclosingGroups, depthOf } from '../canvas/groups.ts';
+import { enclosingGroups, depthOf, stackOrder } from '../canvas/groups.ts';
 import { paint, TEXT } from '../canvas/paint.ts';
 import { strokeScale, dashPattern } from '../canvas/style.ts';
 
@@ -16,7 +16,6 @@ export type FlowNode = Node<NodeData, NodeType>;
 export type FlowEdge = Edge<EdgeData, 'canvas'>;
 
 const EDGE_WIDTH = 2;
-const GROUP_Z_INDEX = -1;
 
 const selectedIds = (items: readonly { id: string; selected?: boolean }[]): Set<string> =>
   new Set(items.filter((item) => item.selected).map((item) => item.id));
@@ -26,6 +25,7 @@ export function toFlowNodes(canvas: Canvas, previous: readonly FlowNode[]): Flow
   const selected = selectedIds(previous);
   const byId = new Map(canvas.nodes.map((node) => [node.id, node]));
   const parentsFirst = [...canvas.nodes].sort((a, b) => depthOf(a.id, parents) - depthOf(b.id, parents));
+  const depth = stackOrder(canvas.nodes);
 
   return parentsFirst.map((node) => {
     const parent = byId.get(parents.get(node.id) ?? '');
@@ -37,7 +37,7 @@ export function toFlowNodes(canvas: Canvas, previous: readonly FlowNode[]): Flow
       width: node.width,
       height: node.height,
       parentId: parent?.id,
-      zIndex: node.type === 'group' ? GROUP_Z_INDEX : undefined,
+      zIndex: depth.get(node.id),
       selected: selected.has(node.id),
       data: { node },
     };

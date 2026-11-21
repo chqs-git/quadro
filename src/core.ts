@@ -48,8 +48,6 @@ export function sidesPolygon(sides: number): [number, number][] {
   return Array.from({ length: flat.length / 2 }, (_, corner) => [flat[corner * 2], flat[corner * 2 + 1]]);
 }
 
-export const sidesInset = (sides: number | undefined): number => wasm.sides_inset(sides);
-
 export const resolveTheme = (canvas: Canvas): ResolvedTheme => JSON.parse(wasm.theme(JSON.stringify(canvas)));
 
 export const innerId = (parent: string, name: string): string => wasm.inner_id(parent, name);
