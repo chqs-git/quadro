@@ -27,12 +27,14 @@
   } from '../canvas/edits.ts';
   import { enclosingGroups, joiningGroup, withDescendants } from '../canvas/groups.ts';
   import { withFont, withFontAdded } from '../canvas/palette.ts';
-  import { freshId, setFonts, themePanel } from '../core.ts';
+  import { applyEffects, freshId, setFonts, themePanel } from '../core.ts';
+  import { newScriptEngine, scriptsOf, type Commit, type ScriptEngine } from '../script/engine.ts';
   import { createInnerBoard } from '../storage/boards.ts';
   import { isFontFile, uploadFile } from '../storage/transfer.ts';
   import { doorText } from '../start/spaces.ts';
   import { provideBoard } from './context.ts';
   import { CAPTION_SIZE, caption, fitted, imageSize } from './drop.ts';
+  import { dataFiles } from './vars.ts';
   import { absoluteRect, toFlowEdges, toFlowNodes, type FlowEdge, type FlowNode } from './mapping.ts';
   import type { BoardSession } from './session.svelte.ts';
   import type { BoardTheme } from './theme.ts';
@@ -42,9 +44,10 @@
   import GroupNode from './nodes/GroupNode.svelte';
   import CanvasEdge from './edges/CanvasEdge.svelte';
   import Toolbar from './Toolbar.svelte';
-  import Palette, { startingTool, type Tool } from './Palette.svelte';
+  import Palette, { startingTool, type Panel, type Tool } from './Palette.svelte';
   import ShapePanel, { type Target } from './ShapePanel.svelte';
   import ThemePanel from './ThemePanel.svelte';
+  import ScriptPanel from './ScriptPanel.svelte';
   import ContextMenu, { type MenuItem } from './ContextMenu.svelte';
   import NamePrompt from './NamePrompt.svelte';
 
@@ -53,16 +56,17 @@
     session: BoardSession;
     theme: BoardTheme;
     vars: Record<string, unknown>;
+    data: Record<string, unknown>;
     path: string[];
     agents: boolean;
     onboards: () => void;
     onopenboard: (id: string) => void;
     ondownload: () => void;
     onimport: (files: File[]) => void;
-    notify: (message: string) => void;
+    notify: (message: string, forMs?: number) => void;
   }
 
-  let { root, session, theme, vars, path, agents, onboards, onopenboard, ondownload, onimport, notify }: Props = $props();
+  let { root, session, theme, vars, data, path, agents, onboards, onopenboard, ondownload, onimport, notify }: Props = $props();
 
   const nodeTypes: NodeTypes = { text: TextNode, file: FileNode, link: LinkNode, group: GroupNode };
   const edgeTypes: EdgeTypes = { canvas: CanvasEdge };
@@ -73,6 +77,10 @@
   // A press that moved less than this is a click, and a click drops a node of the default size.
   const SWEEP_MIN_PX = 8;
   const MIDDLE_BUTTON = 1;
+  // `every()` slots are whole seconds, so checking four times a second lands on each one.
+  const TICK_MS = 250;
+  // The scripts panel keeps the error; the board only flags it in passing.
+  const SCRIPT_NOTICE_MS = 4000;
 
   const flow = useSvelteFlow();
   let nodes: FlowNode[] = $state.raw(toFlowNodes(untrack(() => session.canvas), []));
@@ -80,13 +88,16 @@
   let freshNodeId: string | null = $state(null);
   let dropTargetId: string | null = $state(null);
   let tool: Tool = $state(startingTool());
-  let themeOpen = $state(false);
+  let panel: Panel = $state(null);
   let menu: { x: number; y: number; items: MenuItem[] } | null = $state(null);
   let draft: { x: number; y: number; at: { x: number; y: number } } | null = $state(null);
   let sweep: { from: { x: number; y: number }; to: { x: number; y: number } } | null = $state(null);
   let pointer = { x: window.innerWidth / 2, y: window.innerHeight / 2 };
   let reselect: Set<string> | null = null;
   const committedParents = $derived(enclosingGroups(session.canvas.nodes));
+  let engine: ScriptEngine | null = $state.raw(null);
+  let scriptErrors: Record<string, string> = $state.raw({});
+  let fedData: Record<string, unknown> | null = null;
 
   $effect(() => {
     const canvas = session.canvas;
@@ -102,6 +113,81 @@
       edges = edges.map((edge) => ({ ...edge, selected: false }));
     }
   });
+
+  $effect(() => {
+    let alive = true;
+    let made: ScriptEngine | null = null;
+
+    newScriptEngine()
+      .then((created) => {
+        made = created;
+        if (alive) engine = created;
+        else created.dispose();
+      })
+      .catch((error: Error) => notify(`scripts: ${error.message}`));
+
+    return () => {
+      alive = false;
+      made?.dispose();
+      engine = null;
+    };
+  });
+
+  // Scripts write through the same core calls an edit does, so they can only make writes you could.
+  function runScripts(run: (commit: Commit) => void, coalesce: string | null = null): void {
+    const running = engine;
+    if (!running) return;
+
+    running.host.env.colors = theme.colors;
+    session.apply((canvas) => {
+      let next = canvas;
+      run((effects) => {
+        const applied = applyEffects(next, effects);
+        next = applied.canvas ?? next;
+
+        return applied.error;
+      });
+
+      return next;
+    }, coalesce);
+
+    const errors = running.errors();
+    for (const [name, error] of Object.entries(errors)) if (scriptErrors[name] !== error) notify(error, SCRIPT_NOTICE_MS);
+    scriptErrors = errors;
+  }
+
+  const scriptSources = $derived(JSON.stringify(scriptsOf(session.canvas)));
+
+  // New data reruns every top level: one that read a file before it landed threw, and only a rerun clears that.
+  $effect(() => {
+    const running = engine;
+    const wanted: Record<string, string> = JSON.parse(scriptSources);
+    const fed = data;
+    if (!running) return;
+
+    untrack(() => {
+      const force = fed !== fedData;
+      fedData = fed;
+      running.host.env.data = new Map(dataFiles(session.canvas).map(([name, file]) => [file, fed[name]]));
+      runScripts((commit) => running.load(wanted, commit, force));
+    });
+  });
+
+  $effect(() => {
+    const running = engine;
+    if (!running) return;
+
+    const timer = setInterval(() => {
+      const at = Date.now() / 1000;
+      if (running.due(at)) runScripts((commit) => running.tick(at, commit), 'script:tick');
+    }, TICK_MS);
+
+    return () => clearInterval(timer);
+  });
+
+  function clickNode(id: string): void {
+    if (engine?.handles(id)) runScripts((commit) => engine?.fire(id, commit));
+  }
 
   const selectedNodeIds = $derived(new Set(nodes.filter((node) => node.selected).map((node) => node.id)));
   const selectedEdgeIds = $derived(edges.filter((edge) => edge.selected).map((edge) => edge.id));
@@ -343,7 +429,7 @@
               .catch((error: Error) => notify(`clipboard: ${error.message}`)),
         },
         { label: 'select all', run: selectAll },
-        { label: themeOpen ? 'close theme' : 'open theme', run: () => (themeOpen = !themeOpen) },
+        { label: panel === 'theme' ? 'close theme' : 'open theme', run: () => (panel = panel === 'theme' ? null : 'theme') },
       ],
     };
   }
@@ -473,18 +559,21 @@
     onselectiondragstop={commitGeometry}
     onconnect={connect}
     ondelete={remove}
+    onnodeclick={({ node }) => clickNode(node.id)}
     onnodecontextmenu={({ event, node }) => nodeMenu(event, node.id)}
     onpanecontextmenu={({ event }) => paneMenu(event)}
   >
     <Background bgColor="var(--slot-0)" patternColor="var(--slot-2)" />
   </SvelteFlow>
   <Toolbar {session} {path} {agents} {onopenboard} {onboards} {ondownload} {onimport} />
-  <Palette bind:tool bind:themeOpen />
+  <Palette bind:tool bind:panel />
   {#if target}
     <ShapePanel {session} {theme} {target} />
   {/if}
-  {#if themeOpen}
+  {#if panel === 'theme'}
     <ThemePanel {session} />
+  {:else if panel === 'scripts'}
+    <ScriptPanel {session} {engine} errors={scriptErrors} onclose={() => (panel = null)} />
   {/if}
   {#if sweep}
     <div

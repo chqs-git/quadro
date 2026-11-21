@@ -3,6 +3,9 @@ import { boardOfLink, interpolate } from '../core.ts';
 
 const markdown = new MarkdownIt({ html: false, linkify: true });
 
+// Chrome text, not board text: no board vars to fill in.
+export const renderPlainMarkdown = (text: string): string => markdown.render(text);
+
 export const renderMarkdown = (text: string, vars: Record<string, unknown>): string =>
   markdown.render(interpolate(text, vars));
 

@@ -65,3 +65,9 @@ export function edgeEnds(from: Rect, fromSide: Side | undefined, to: Rect, toSid
     to: { x: toX, y: toY, side: resolvedToSide },
   };
 }
+
+export const now = (format: string, at: number): string => wasm.now(format, at);
+
+export function applyEffects(canvas: Canvas, effects: unknown[]): { canvas: Canvas | null; error: string | null } {
+  return JSON.parse(wasm.apply_effects(JSON.stringify(canvas), JSON.stringify(effects)));
+}
