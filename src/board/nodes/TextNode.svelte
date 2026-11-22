@@ -21,7 +21,7 @@
 
 <NodeFrame node={data.node} {width} {height} selected={selected ?? false}>
   <!-- svelte-ignore a11y_no_static_element_interactions -->
-  <div class="body" ondblclick={() => (editing = true)}>
+  <div class="body" ondblclick={() => (editing = !board.readOnly)}>
     {#if editing}
       <InPlaceEditor value={data.node.text ?? ''} multiline oncommit={commit} />
     {:else}

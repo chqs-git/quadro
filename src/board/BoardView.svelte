@@ -15,11 +15,12 @@
   interface Props {
     home: Home;
     boardId: string;
+    readOnly?: boolean;
     onclose: () => void;
     onopenboard: (id: string) => void;
   }
 
-  let { home, boardId, onclose, onopenboard }: Props = $props();
+  let { home, boardId, readOnly = false, onclose, onopenboard }: Props = $props();
 
   const CODE_FONT_ROLE = 1;
 
@@ -40,7 +41,7 @@
     let opened: BoardSession | null = null;
     let cancelled = false;
 
-    openSession(home.root, boardId)
+    openSession(home.root, boardId, readOnly)
       .then((next) => {
         opened = next;
         if (cancelled) return next.dispose();
@@ -123,7 +124,7 @@
         {vars}
         data={dataVars}
         {path}
-        agents={home.kind === 'folder'}
+        agents={home.kind === 'folder' && !readOnly}
         onboards={onclose}
         {onopenboard}
         ondownload={download}

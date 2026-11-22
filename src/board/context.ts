@@ -8,6 +8,7 @@ export interface BoardContext {
   readonly vars: Record<string, unknown>;
   readonly freshNodeId: string | null;
   readonly dropTargetId: string | null;
+  readonly readOnly: boolean;
   readonly layer: VisualLayer;
   setNodeText(id: string, text: string): void;
   setGroupLabel(id: string, label: string): void;
