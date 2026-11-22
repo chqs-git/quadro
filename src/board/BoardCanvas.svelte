@@ -86,6 +86,7 @@
   const SCRIPT_NOTICE_MS = 4000;
 
   const flow = useSvelteFlow();
+  const readOnly = $derived(session.readOnly);
   let nodes: FlowNode[] = $state.raw(toFlowNodes(untrack(() => session.canvas), []));
   let edges: FlowEdge[] = $state.raw(toFlowEdges(untrack(() => session.canvas), untrack(() => theme.colors.length), []));
   let freshNodeId: string | null = $state(null);
@@ -273,6 +274,9 @@
     get dropTargetId() {
       return dropTargetId;
     },
+    get readOnly() {
+      return readOnly;
+    },
     layer,
     setNodeText: (id, text) => session.apply((canvas) => setNodeText(canvas, id, text)),
     setGroupLabel: (id, label) => session.apply((canvas) => setGroupLabel(canvas, id, label)),
@@ -426,10 +430,10 @@
 
     const items: MenuItem[] = [
       { label: 'copy', run: () => void copyToClipboard(copyNodes(session.canvas, new Set([id]))) },
-      { label: 'duplicate', run: () => addAndSelect((canvas) => duplicateNodes(canvas, new Set([id]))) },
+      ...(readOnly ? [] : [{ label: 'duplicate', run: () => addAndSelect((canvas) => duplicateNodes(canvas, new Set([id]))) }]),
       { label: 'copy node id', run: () => void copyToClipboard(id) },
     ];
-    if (committedParents.has(id)) items.push({ label: 'remove from group', run: () => session.apply((canvas) => ungroup(canvas, id)) });
+    if (!readOnly && committedParents.has(id)) items.push({ label: 'remove from group', run: () => session.apply((canvas) => ungroup(canvas, id)) });
 
     menu = { x: event.clientX, y: event.clientY, items };
   }
@@ -439,6 +443,8 @@
 
     const screen = { x: event.clientX, y: event.clientY };
     const at = toFlow(screen);
+
+    if (readOnly) return void (menu = { ...screen, items: [{ label: 'select all', run: selectAll }] });
 
     menu = {
       ...screen,
@@ -463,7 +469,7 @@
     target instanceof Element && target.classList.contains('svelte-flow__pane');
 
   function createOnPaneDoubleClick(event: MouseEvent): void {
-    if (isPane(event.target)) createTextNode(centredAt(toFlow({ x: event.clientX, y: event.clientY }), NEW_NODE_SIZE));
+    if (!readOnly && isPane(event.target)) createTextNode(centredAt(toFlow({ x: event.clientX, y: event.clientY }), NEW_NODE_SIZE));
   }
 
   const watchDrawKey = (event: KeyboardEvent): void => {
@@ -471,7 +477,7 @@
   };
 
   function startSweep(event: PointerEvent): void {
-    if (!(event.metaKey || event.ctrlKey) || event.button !== 0 || !isPane(event.target)) return;
+    if (readOnly || !(event.metaKey || event.ctrlKey) || event.button !== 0 || !isPane(event.target)) return;
 
     const at = { x: event.clientX, y: event.clientY };
     sweep = { from: at, to: at };
@@ -511,13 +517,14 @@
     const command = event.metaKey || event.ctrlKey;
     const chosen = selectedNodeIds;
 
-    if (command && key === 'z' && event.shiftKey) session.redo();
+    if (command && key === 'c' && chosen.size > 0) void copyToClipboard(copyNodes(session.canvas, chosen));
+    else if (command && key === 'a') selectAll();
+    else if (readOnly) return false;
+    else if (command && key === 'z' && event.shiftKey) session.redo();
     else if (command && key === 'z') session.undo();
     else if (command && key === 'y') session.redo();
-    else if (command && key === 'c' && chosen.size > 0) void copyToClipboard(copyNodes(session.canvas, chosen));
     else if (command && key === 'd' && chosen.size > 0) addAndSelect((canvas) => duplicateNodes(canvas, chosen));
     else if (command && key === 'g' && chosen.size > 0) createGroup();
-    else if (command && key === 'a') selectAll();
     else if (!command && ARROWS[event.key] && chosen.size > 0) {
       const step = event.shiftKey ? NUDGE.far : NUDGE.step;
       const [dx, dy] = ARROWS[event.key];
@@ -534,7 +541,7 @@
 
   // The tab's own paste event is the only way to read a pasted image.
   function paste(event: ClipboardEvent): void {
-    if (isTyping(event.target) || !event.clipboardData) return;
+    if (readOnly || isTyping(event.target) || !event.clipboardData) return;
 
     const files = [...event.clipboardData.files];
     const text = event.clipboardData.getData('text/plain');
@@ -548,6 +555,7 @@
 
   function dropFiles(event: DragEvent): void {
     event.preventDefault();
+    if (readOnly) return;
 
     uploadAll([...(event.dataTransfer?.files ?? [])], { x: event.clientX, y: event.clientY });
   }
@@ -562,6 +570,7 @@
 <div
   class="canvas"
   class:drawing
+  class:read-only={readOnly}
   ondblclick={createOnPaneDoubleClick}
   onpointerdown={startSweep}
   ondragover={(event) => event.preventDefault()}
@@ -573,11 +582,12 @@
     {nodeTypes}
     {edgeTypes}
     connectionMode={ConnectionMode.Loose}
-    deleteKey={['Backspace', 'Delete']}
+    deleteKey={readOnly ? null : ['Backspace', 'Delete']}
     zoomOnDoubleClick={false}
     panOnDrag={drawing ? [MIDDLE_BUTTON] : true}
     elevateNodesOnSelect={false}
-    nodesConnectable
+    nodesConnectable={!readOnly}
+    nodesDraggable={!readOnly}
     disableKeyboardA11y
     onlyRenderVisibleElements
     minZoom={0.05}
@@ -598,8 +608,10 @@
     <Background bgColor="var(--slot-0)" patternColor="var(--slot-2)" />
   </SvelteFlow>
   <Toolbar {session} {path} {agents} {onopenboard} {onboards} {ondownload} {onimport} />
-  <Palette bind:panel />
-  {#if target}
+  {#if !readOnly}
+    <Palette bind:panel />
+  {/if}
+  {#if target && !readOnly}
     <ShapePanel {session} {theme} {target} />
   {/if}
   <ScriptPanels panels={scriptPanels} {vars} onact={act} onsettle={() => session.settle()} />
@@ -631,6 +643,9 @@
   .canvas {
     position: absolute;
     inset: 0;
+  }
+  .canvas.read-only :global(.svelte-flow__handle) {
+    display: none;
   }
   .canvas.drawing :global(.svelte-flow__pane) {
     cursor: crosshair;

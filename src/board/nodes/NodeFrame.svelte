@@ -121,7 +121,7 @@
   {@render outside?.()}
 </div>
 
-<NodeResizer isVisible={selected} minWidth={MIN_SIZE} minHeight={MIN_SIZE} color="var(--slot-1)" onResizeEnd={() => board.commitGeometry()} />
+<NodeResizer isVisible={selected && !board.readOnly} minWidth={MIN_SIZE} minHeight={MIN_SIZE} color="var(--slot-1)" onResizeEnd={() => board.commitGeometry()} />
 {#each SIDES as { side, position } (side)}
   <Handle id={side} type="source" {position} />
 {/each}

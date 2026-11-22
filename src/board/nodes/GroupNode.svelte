@@ -22,7 +22,7 @@
   {#snippet children()}{/snippet}
   {#snippet outside()}
     <!-- svelte-ignore a11y_no_static_element_interactions -->
-    <div class="label" ondblclick={() => (editing = true)}>
+    <div class="label" ondblclick={() => (editing = !board.readOnly)}>
       {#if editing}
         <InPlaceEditor value={data.node.label ?? ''} multiline={false} oncommit={commit} />
       {:else}

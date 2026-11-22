@@ -61,13 +61,15 @@
       <button class="crumb" onclick={() => onopenboard(trail[at])}>{shownName(trail, at)}</button>
     {/if}
   {/each}
-  <span class="tools">
-    <button class="chrome-icon-button" onclick={() => session.undo()} title="Undo (⌘Z)"><Icon name="undo" /></button>
-    <button class="chrome-icon-button" onclick={() => session.redo()} title="Redo (⇧⌘Z)"><Icon name="redo" /></button>
-    <span class="status {session.status}" title={session.error ?? STATUS_TEXT[session.status]}>
-      <span class="dot"></span>{STATUS_TEXT[session.status]}
+  {#if !session.readOnly}
+    <span class="tools">
+      <button class="chrome-icon-button" onclick={() => session.undo()} title="Undo (⌘Z)"><Icon name="undo" /></button>
+      <button class="chrome-icon-button" onclick={() => session.redo()} title="Redo (⇧⌘Z)"><Icon name="redo" /></button>
+      <span class="status {session.status}" title={session.error ?? STATUS_TEXT[session.status]}>
+        <span class="dot"></span>{STATUS_TEXT[session.status]}
+      </span>
     </span>
-  </span>
+  {/if}
 </nav>
 
 <nav class="chip">
@@ -80,7 +82,9 @@
 {#if popup === 'page'}
   <div class="chrome-menu popup page" transition:fly={{ y: -6, duration: 150 }}>
     <button class="chrome-row" onclick={() => choose(ondownload)}>Download</button>
-    <button class="chrome-row" onclick={() => choose(() => picker?.click())}>Import</button>
+    {#if !session.readOnly}
+      <button class="chrome-row" onclick={() => choose(() => picker?.click())}>Import</button>
+    {/if}
   </div>
 {:else if popup === 'agents'}
   <div class="chrome-menu popup agents" transition:fly={{ y: -6, duration: 150 }}>

@@ -14,7 +14,9 @@ export class BoardSession {
   error = $state('');
 
   readonly id: string;
-  private readonly root: FileSystemDirectoryHandle;
+  // Without a root the board is a view: edits stay in memory, never saved, never undone.
+  readonly readOnly: boolean;
+  private readonly root: FileSystemDirectoryHandle | null;
   private baseRev: string;
   private history = new UndoHistory();
   private saveTimer: ReturnType<typeof setTimeout> | undefined;
@@ -23,13 +25,14 @@ export class BoardSession {
   // Not `status`: an edit during a save sets that back to 'pending' while the write is still in flight.
   private saving: Promise<void> | null = null;
 
-  constructor(root: FileSystemDirectoryHandle, id: string, stored: StoredBoard) {
+  constructor(root: FileSystemDirectoryHandle | null, id: string, stored: StoredBoard) {
     this.root = root;
+    this.readOnly = root === null;
     this.id = id;
     this.canvas = stored.canvas;
     this.baseRev = stored.rev;
 
-    this.stopWatching = watchBoard(root, id, () => void this.checkOutside());
+    this.stopWatching = root ? watchBoard(root, id, () => void this.checkOutside()) : () => undefined;
   }
 
   // Applies sharing a `coalesce` key in a row are one undo step: a drag, not every frame of it.
@@ -37,7 +40,7 @@ export class BoardSession {
     const edited = edit(this.canvas);
     if (edited === this.canvas) return;
 
-    if (coalesce === null || coalesce !== this.coalescing) this.history.record(this.canvas);
+    if (!this.readOnly && (coalesce === null || coalesce !== this.coalescing)) this.history.record(this.canvas);
     this.coalescing = coalesce;
     this.replace(edited);
   }
@@ -86,7 +89,7 @@ export class BoardSession {
     this.scheduleSave();
   }
 
-  private adopt(stored: StoredBoard): void {
+  adopt(stored: StoredBoard): void {
     clearTimeout(this.saveTimer);
 
     this.canvas = stored.canvas;
@@ -96,7 +99,7 @@ export class BoardSession {
   }
 
   private scheduleSave(): void {
-    if (this.conflict) return;
+    if (this.conflict || this.readOnly) return;
 
     this.status = 'pending';
     clearTimeout(this.saveTimer);
@@ -111,6 +114,8 @@ export class BoardSession {
   }
 
   private async write(): Promise<void> {
+    if (!this.root) return;
+
     this.status = 'saving';
     const saving = this.canvas;
 
@@ -137,7 +142,7 @@ export class BoardSession {
   }
 
   private async checkOutside(): Promise<void> {
-    if (this.saving || this.conflict) return;
+    if (!this.root || this.saving || this.conflict) return;
 
     const base = this.baseRev;
     const theirs = await readBoard(this.root, this.id).catch(() => null);
@@ -155,6 +160,6 @@ export class BoardSession {
   }
 }
 
-export async function openSession(root: FileSystemDirectoryHandle, id: string): Promise<BoardSession> {
-  return new BoardSession(root, id, await readBoard(root, id));
+export async function openSession(root: FileSystemDirectoryHandle, id: string, readOnly = false): Promise<BoardSession> {
+  return new BoardSession(readOnly ? null : root, id, await readBoard(root, id));
 }

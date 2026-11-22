@@ -91,12 +91,15 @@
 
   $effect(() => board.layer.attach(id, { animate, element: () => undefined }));
 
-  const editOnDoubleClick = (element: HTMLElement): (() => void) => on(element, 'dblclick', () => (editing = true));
+  const edit = (): void => {
+    editing = !board.readOnly;
+  };
+  const editOnDoubleClick = (element: HTMLElement): (() => void) => on(element, 'dblclick', edit);
 </script>
 
 {#if geometry}
   <!-- svelte-ignore a11y_no_static_element_interactions -->
-  <g bind:this={path} style:opacity ondblclick={() => (editing = true)}>
+  <g bind:this={path} style:opacity ondblclick={edit}>
     <BaseEdge path={geometry.path} {style} {markerStart} {markerEnd} />
   </g>
   {#if label || editing}

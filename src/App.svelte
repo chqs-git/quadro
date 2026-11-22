@@ -43,7 +43,7 @@
   <main class="loading"><span class="spinner"></span></main>
 {:else if app.state === 'open' && boardId}
   {#key `${app.home.root.name}/${boardId}`}
-    <BoardView home={app.home} {boardId} onclose={() => openBoard(null)} onopenboard={openBoard} />
+    <BoardView home={app.home} {boardId} readOnly={new URLSearchParams(location.search).has('readonly')} onclose={() => openBoard(null)} onopenboard={openBoard} />
   {/key}
 {:else if app.state === 'open'}
   <StartScreen home={app.home} onopen={openBoard} onswitch={switchHome} />
