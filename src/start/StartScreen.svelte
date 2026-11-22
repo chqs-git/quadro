@@ -5,6 +5,7 @@
   import BoardTile from './BoardTile.svelte';
   import ContextMenu, { type MenuItem } from '../board/ContextMenu.svelte';
   import { exportBoard, importFiles } from '../storage/transfer.ts';
+  import { moveShare } from '../storage/share.ts';
 
   interface Props {
     home: Home;
@@ -54,6 +55,7 @@
 
     void run(async () => {
       await renameBoard(home.root, from, to);
+      await moveShare(home.root, from, to);
       await refresh();
     });
   }

@@ -1,6 +1,8 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
+import { readFileSync } from 'node:fs';
+import { loadCoreSync } from '../src/core.ts';
 // @ts-expect-error a plain JS Pages Function
 import { onRequest } from '../functions/api/share/[[path]].js';
 
@@ -67,4 +69,61 @@ test('a board over 1 MB is refused before it is stored', async () => {
   const huge = JSON.stringify({ board: 'big', canvas: { nodes: [{ text: 'x'.repeat(1.1 * 1024 * 1024) }], edges: [] }, manifest: {} });
 
   assert.equal((await call('PUT', `/${id}`, { token, body: huge })).status, 413);
+});
+
+function memoryFolder(): FileSystemDirectoryHandle {
+  const folders = new Map<string, FileSystemDirectoryHandle>();
+  const files = new Map<string, File>();
+  const missing = () => new DOMException('missing', 'NotFoundError');
+
+  return {
+    getDirectoryHandle: async (name: string, options?: { create?: boolean }) => {
+      if (!folders.has(name) && options?.create) folders.set(name, memoryFolder());
+      return folders.get(name) ?? Promise.reject(missing());
+    },
+    getFileHandle: async (name: string, options?: { create?: boolean }) => {
+      if (!files.has(name) && !options?.create) throw missing();
+      return {
+        getFile: async () => files.get(name) ?? Promise.reject(missing()),
+        createWritable: async () => ({ write: async (data: BlobPart) => void files.set(name, new File([data], name)), close: async () => undefined }),
+      };
+    },
+  } as unknown as FileSystemDirectoryHandle;
+}
+
+test('a viewer copy follows new revs, fetches only changed files, and learns when sharing stops', async () => {
+  loadCoreSync(readFileSync('core-wasm/pkg/core_wasm_bg.wasm'));
+  const { refreshShare } = await import('../src/storage/share.ts');
+  const { readBoard } = await import('../src/storage/boards.ts');
+
+  const fetched: string[] = [];
+  globalThis.fetch = (async (url: string, init?: RequestInit) => {
+    fetched.push(`${init?.method ?? 'GET'} ${url}`);
+    const path = url.replace('/api/share', '');
+    return call(init?.method ?? 'GET', path, { headers: init?.headers as Record<string, string> });
+  }) as typeof fetch;
+
+  const { id, token } = await (await call('POST', '')).json();
+  const bytes = (text: string) => new TextEncoder().encode(text);
+  const shaOf = (data: Uint8Array) => createHash('sha256').update(data).digest('hex');
+  const publish = async (text: string, manifest: Record<string, string>) =>
+    (await (await call('PUT', `/${id}`, { token, body: JSON.stringify({ board: 'notes', canvas: { nodes: [{ id: 'a', type: 'text', x: 0, y: 0, width: 10, height: 10, text }], edges: [] }, manifest }) })).json()).rev;
+
+  const [one, two] = [bytes('one'), bytes('two')];
+  for (const blob of [one, two]) await call('PUT', `/${id}/blob/${shaOf(blob)}`, { token, body: blob });
+
+  const rev = await publish('first', { 'a.png': shaOf(one) });
+  const copy = { id, root: memoryFolder(), board: 'notes', rev, manifest: { 'a.png': shaOf(one) } };
+
+  assert.equal(await refreshShare(copy), true);
+  assert.deepEqual(fetched, [`GET /api/share/${id}`]);
+
+  fetched.length = 0;
+  await publish('second', { 'a.png': shaOf(one), 'b.png': shaOf(two) });
+  assert.equal(await refreshShare(copy), true);
+  assert.deepEqual(fetched, [`GET /api/share/${id}`, `GET /api/share/${id}/blob/${shaOf(two)}`]);
+  assert.equal((await readBoard(copy.root, 'notes')).canvas.nodes[0].text, 'second');
+
+  await call('DELETE', `/${id}`, { token });
+  assert.equal(await refreshShare(copy), false);
 });
