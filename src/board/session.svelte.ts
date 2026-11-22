@@ -1,20 +1,24 @@
 import type { Canvas } from '../canvas/types.ts';
 import { readBoard, saveBoard, type StoredBoard } from '../storage/boards.ts';
 import { announceWrite, watchBoard } from '../storage/watch.ts';
+import { pushBoard } from '../storage/share.ts';
 import { UndoHistory } from './history.ts';
 
 export type SaveStatus = 'saved' | 'pending' | 'saving' | 'conflict' | 'failed';
 
 const SAVE_DELAY_MS = 500;
+const PUSH_DELAY_MS = 3000;
 
 export class BoardSession {
   canvas: Canvas = $state.raw({ nodes: [], edges: [] });
   status: SaveStatus = $state('saved');
   conflict: StoredBoard | null = $state.raw(null);
   error = $state('');
+  // Viewers are behind; the local save is fine.
+  pushError = $state('');
 
   readonly id: string;
-  // Without a root the board is a view: edits stay in memory, never saved, never undone.
+  // A view: edits stay in memory, never saved, never undone. It still follows what lands in `root`.
   readonly readOnly: boolean;
   private readonly root: FileSystemDirectoryHandle | null;
   private baseRev: string;
@@ -24,15 +28,22 @@ export class BoardSession {
   private coalescing: string | null = null;
   // Not `status`: an edit during a save sets that back to 'pending' while the write is still in flight.
   private saving: Promise<void> | null = null;
+  private pushTimer: ReturnType<typeof setTimeout> | undefined;
+  // Chained, so an older snapshot never lands after a newer one.
+  private pushing: Promise<void> = Promise.resolve();
+  private readonly retryPush = (): void => {
+    if (this.pushError) this.pushSoon();
+  };
 
-  constructor(root: FileSystemDirectoryHandle | null, id: string, stored: StoredBoard) {
+  constructor(root: FileSystemDirectoryHandle | null, id: string, stored: StoredBoard, readOnly = root === null) {
     this.root = root;
-    this.readOnly = root === null;
+    this.readOnly = readOnly;
     this.id = id;
     this.canvas = stored.canvas;
     this.baseRev = stored.rev;
 
     this.stopWatching = root ? watchBoard(root, id, () => void this.checkOutside()) : () => undefined;
+    if (!readOnly) addEventListener('online', this.retryPush);
   }
 
   // Applies sharing a `coalesce` key in a row are one undo step: a drag, not every frame of it.
@@ -66,6 +77,7 @@ export class BoardSession {
     if (!this.conflict) return;
 
     this.adopt(this.conflict);
+    this.pushSoon();
   }
 
   keepMine(): void {
@@ -79,6 +91,8 @@ export class BoardSession {
 
   dispose(): void {
     this.stopWatching();
+    if (!this.readOnly) removeEventListener('online', this.retryPush);
+    if (this.pushTimer !== undefined) this.push();
 
     if (this.status === 'pending') void this.save();
     clearTimeout(this.saveTimer);
@@ -113,8 +127,28 @@ export class BoardSession {
     return this.saving;
   }
 
+  private pushSoon(): void {
+    if (this.readOnly) return;
+
+    clearTimeout(this.pushTimer);
+    this.pushTimer = setTimeout(() => this.push(), PUSH_DELAY_MS);
+  }
+
+  private push(): void {
+    clearTimeout(this.pushTimer);
+    this.pushTimer = undefined;
+    const root = this.root!;
+
+    this.pushing = this.pushing
+      .then(() => pushBoard(root, this.id))
+      .then(
+        () => void (this.pushError = ''),
+        (error: Error) => void (this.pushError = error.message),
+      );
+  }
+
   private async write(): Promise<void> {
-    if (!this.root) return;
+    if (!this.root || this.readOnly) return;
 
     this.status = 'saving';
     const saving = this.canvas;
@@ -134,6 +168,7 @@ export class BoardSession {
       this.status = this.canvas === saving ? 'saved' : 'pending';
 
       announceWrite(this.id);
+      this.pushSoon();
       if (this.status === 'pending') this.scheduleSave();
     } catch (error) {
       this.error = (error as Error).message;
@@ -157,9 +192,10 @@ export class BoardSession {
     }
 
     this.adopt(theirs);
+    this.pushSoon();
   }
 }
 
 export async function openSession(root: FileSystemDirectoryHandle, id: string, readOnly = false): Promise<BoardSession> {
-  return new BoardSession(readOnly ? null : root, id, await readBoard(root, id));
+  return new BoardSession(root, id, await readBoard(root, id), readOnly);
 }

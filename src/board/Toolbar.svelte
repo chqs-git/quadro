@@ -136,15 +136,15 @@
       <input class="chrome-field mono" readonly value={link} onfocus={(event) => event.currentTarget.select()} />
       <span class="actions">
         <button class="chrome-row" onclick={copyLink}>{copied ? 'Copied' : 'Copy'}</button>
-        <button class="chrome-row" disabled={sharing} onclick={() => share(() => publishBoard(root, session.id))}>Update link</button>
         <button class="chrome-row" disabled={sharing} onclick={() => share(() => stopSharing(root, session.id).then(() => null))}>Stop sharing</button>
       </span>
     {:else if link === null}
-      <p>Anyone with the link sees the board as it is now, with its images, fonts and data. Later edits show once you update the link.</p>
+      <p>Anyone with the link sees the board as it is now, with its images, fonts and data. Your later edits reach them as you save.</p>
       <button class="chrome-row" disabled={sharing} onclick={() => share(() => publishBoard(root, session.id))}>Create link</button>
     {/if}
     {#if sharing}<span class="spinner"></span>{/if}
     {#if shareError}<p class="error">{shareError}</p>{/if}
+    {#if link && session.pushError}<p class="error">Viewers are behind, retrying on the next save: {session.pushError}</p>{/if}
   </div>
 {:else if popup === 'agents'}
   <div class="chrome-menu popup agents" transition:fly={{ y: -6, duration: 150 }}>
