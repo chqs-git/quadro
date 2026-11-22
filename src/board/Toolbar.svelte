@@ -2,9 +2,11 @@
   import { crumbs, shownName } from '../start/spaces.ts';
   import { fly, scale } from 'svelte/transition';
   import Icon from './Icon.svelte';
+  import { publishBoard, sharedLink, stopSharing } from '../storage/share.ts';
   import type { BoardSession, SaveStatus } from './session.svelte.ts';
 
   interface Props {
+    root: FileSystemDirectoryHandle;
     session: BoardSession;
     path: string[];
     agents: boolean;
@@ -12,11 +14,15 @@
     onboards: () => void;
     ondownload: () => void;
     onimport: (files: File[]) => void;
+    // A shared board's viewer: in place of going back to boards.
+    oncopy?: () => void;
   }
 
-  let { session, path, agents, onopenboard, onboards, ondownload, onimport }: Props = $props();
+  let { root, session, path, agents, onopenboard, onboards, ondownload, onimport, oncopy }: Props = $props();
 
-  type Popup = 'page' | 'agents';
+  type Popup = 'page' | 'agents' | 'share';
+
+  const COPIED_MS = 1500;
 
   // A saved board says nothing: the dot is enough.
   const STATUS_TEXT: Record<SaveStatus, string> = {
@@ -44,6 +50,37 @@
   function choose(run: () => void): void {
     popup = null;
     run();
+  }
+
+  // `undefined` until the saved link is read.
+  let link: string | null | undefined = $state();
+  let sharing = $state(false);
+  let shareError = $state('');
+  let copied = $state(false);
+
+  $effect(() => {
+    if (!session.readOnly) sharedLink(root, session.id).then((found) => (link = found));
+  });
+
+  async function share(work: () => Promise<string | null>): Promise<void> {
+    sharing = true;
+    shareError = '';
+
+    try {
+      link = await work();
+    } catch (error) {
+      shareError = (error as Error).message;
+    } finally {
+      sharing = false;
+    }
+  }
+
+  async function copyLink(): Promise<void> {
+    if (!link) return;
+
+    await navigator.clipboard.writeText(link);
+    copied = true;
+    setTimeout(() => (copied = false), COPIED_MS);
   }
 </script>
 
@@ -73,10 +110,17 @@
 </nav>
 
 <nav class="chip">
+  {#if !session.readOnly}
+    <button class="chrome-icon-button opener" class:on={popup === 'share'} title="Share a link to this board" onclick={() => toggle('share')}><Icon name="share" /></button>
+  {/if}
   {#if agents}
     <button class="chrome-icon-button opener" class:on={popup === 'agents'} title="Edit with AI agents" onclick={() => toggle('agents')}><Icon name="agent" /></button>
   {/if}
-  <button class="chrome-icon-button" onclick={onboards}><Icon name="boards" />Boards</button>
+  {#if oncopy}
+    <button class="chrome-icon-button" onclick={oncopy}><Icon name="plus" />Save a copy</button>
+  {:else}
+    <button class="chrome-icon-button" onclick={onboards}><Icon name="boards" />Boards</button>
+  {/if}
 </nav>
 
 {#if popup === 'page'}
@@ -85,6 +129,22 @@
     {#if !session.readOnly}
       <button class="chrome-row" onclick={() => choose(() => picker?.click())}>Import</button>
     {/if}
+  </div>
+{:else if popup === 'share'}
+  <div class="chrome-menu popup share" transition:fly={{ y: -6, duration: 150 }}>
+    {#if link}
+      <input class="chrome-field mono" readonly value={link} onfocus={(event) => event.currentTarget.select()} />
+      <span class="actions">
+        <button class="chrome-row" onclick={copyLink}>{copied ? 'Copied' : 'Copy'}</button>
+        <button class="chrome-row" disabled={sharing} onclick={() => share(() => publishBoard(root, session.id))}>Update link</button>
+        <button class="chrome-row" disabled={sharing} onclick={() => share(() => stopSharing(root, session.id).then(() => null))}>Stop sharing</button>
+      </span>
+    {:else if link === null}
+      <p>Anyone with the link sees the board as it is now, with its images, fonts and data. Later edits show once you update the link.</p>
+      <button class="chrome-row" disabled={sharing} onclick={() => share(() => publishBoard(root, session.id))}>Create link</button>
+    {/if}
+    {#if sharing}<span class="spinner"></span>{/if}
+    {#if shareError}<p class="error">{shareError}</p>{/if}
   </div>
 {:else if popup === 'agents'}
   <div class="chrome-menu popup agents" transition:fly={{ y: -6, duration: 150 }}>
@@ -190,6 +250,25 @@
   }
   .page {
     left: var(--space-3);
+  }
+  .share {
+    right: var(--space-3);
+    gap: var(--space-2);
+    width: 320px;
+    padding: var(--space-3);
+    box-sizing: border-box;
+  }
+  .share p {
+    margin: 0;
+    color: var(--muted);
+    font-size: var(--text-s);
+  }
+  .share .error {
+    color: var(--warn);
+  }
+  .actions {
+    display: flex;
+    gap: var(--space-1);
   }
   .agents {
     right: var(--space-3);

@@ -23,6 +23,7 @@
     backward: 'M8 3v9M5 9l3 3 3-3',
     forward: 'M8 13V4M5 7l3-3 3 3',
     to_front: 'M8 13V5M5 8l3-3 3 3M3 2.5h10',
+    share: 'M8 10V2.5M5 5.5l3-3 3 3M3.5 8.5v5h9v-5',
   };
 
   export type IconName = keyof typeof SOLID | keyof typeof STROKE;

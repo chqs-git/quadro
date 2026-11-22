@@ -13,7 +13,7 @@ const FONT = /\.(ttf|otf|woff2?)$/i;
 
 export const isFontFile = (name: string): boolean => FONT.test(name);
 
-function referencedPaths(canvas: Canvas): string[] {
+export function referencedPaths(canvas: Canvas): string[] {
   const theme = canvas.theme as { fonts?: unknown } | undefined;
   const fonts = Array.isArray(theme?.fonts) ? theme.fonts.filter((font): font is string => typeof font === 'string') : [];
   const files = canvas.nodes.map((node) => node.file).filter((file): file is string => typeof file === 'string');

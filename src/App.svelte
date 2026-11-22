@@ -3,11 +3,13 @@
   import ChooseHome from './start/ChooseHome.svelte';
   import StartScreen from './start/StartScreen.svelte';
   import BoardView from './board/BoardView.svelte';
+  import SharedBoard from './start/SharedBoard.svelte';
 
   type AppState = { state: 'restoring' } | Restored;
 
   let app: AppState = $state({ state: 'restoring' });
   let boardId: string | null = $state(boardFromHash());
+  const shareId = new URLSearchParams(location.search).get('share');
 
   function boardFromHash(): string | null {
     const id = decodeURIComponent(location.hash.replace(/^#\/?/, ''));
@@ -31,6 +33,8 @@
   }
 
   $effect(() => {
+    if (shareId !== null) return;
+
     restoreHome()
       .then((restored) => (app = restored))
       .catch(() => (app = { state: 'choose' }));
@@ -39,7 +43,9 @@
 
 <svelte:window onhashchange={() => (boardId = boardFromHash())} />
 
-{#if app.state === 'restoring'}
+{#if shareId !== null}
+  <SharedBoard id={shareId} />
+{:else if app.state === 'restoring'}
   <main class="loading"><span class="spinner"></span></main>
 {:else if app.state === 'open' && boardId}
   {#key `${app.home.root.name}/${boardId}`}

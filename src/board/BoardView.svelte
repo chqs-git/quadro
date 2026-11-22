@@ -18,9 +18,10 @@
     readOnly?: boolean;
     onclose: () => void;
     onopenboard: (id: string) => void;
+    oncopy?: () => void;
   }
 
-  let { home, boardId, readOnly = false, onclose, onopenboard }: Props = $props();
+  let { home, boardId, readOnly = false, onclose, onopenboard, oncopy }: Props = $props();
 
   const CODE_FONT_ROLE = 1;
 
@@ -129,6 +130,7 @@
         {onopenboard}
         ondownload={download}
         onimport={importChosen}
+        {oncopy}
         {notify}
       />
     </SvelteFlowProvider>

@@ -66,10 +66,11 @@
     onopenboard: (id: string) => void;
     ondownload: () => void;
     onimport: (files: File[]) => void;
+    oncopy?: () => void;
     notify: (message: string, forMs?: number) => void;
   }
 
-  let { root, session, theme, vars, data, path, agents, onboards, onopenboard, ondownload, onimport, notify }: Props = $props();
+  let { root, session, theme, vars, data, path, agents, onboards, onopenboard, ondownload, onimport, oncopy, notify }: Props = $props();
 
   const nodeTypes: NodeTypes = { text: TextNode, file: FileNode, link: LinkNode, group: GroupNode };
   const edgeTypes: EdgeTypes = { canvas: CanvasEdge };
@@ -607,7 +608,7 @@
   >
     <Background bgColor="var(--slot-0)" patternColor="var(--slot-2)" />
   </SvelteFlow>
-  <Toolbar {session} {path} {agents} {onopenboard} {onboards} {ondownload} {onimport} />
+  <Toolbar {root} {session} {path} {agents} {onopenboard} {onboards} {ondownload} {onimport} {oncopy} />
   {#if !readOnly}
     <Palette bind:panel />
   {/if}
