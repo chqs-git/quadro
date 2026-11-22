@@ -1,0 +1,158 @@
+// Shares live in the `SHARES` R2 bucket: `shares/<id>.json` per share, `blobs/<sha256>` once per file content.
+// A rate-limit rule on `POST /api/share` lives in the Cloudflare dashboard, not here.
+const MB = 1024 * 1024;
+const CANVAS_MAX = 1 * MB;
+const BLOB_MAX = 10 * MB;
+const SHARE_MAX = 50 * MB;
+
+const ID = /^[0-9a-f]{32}$/;
+const SHA = /^[0-9a-f]{64}$/;
+
+const hex = (bytes) => [...new Uint8Array(bytes)].map((byte) => byte.toString(16).padStart(2, '0')).join('');
+const randomHex = () => hex(crypto.getRandomValues(new Uint8Array(16)));
+const sha256 = async (data) => hex(await crypto.subtle.digest('SHA-256', data));
+
+const json = (body, status = 200, headers = {}) =>
+  new Response(JSON.stringify(body), { status, headers: { 'content-type': 'application/json', ...headers } });
+const fail = (status, error) => json({ error }, status);
+
+const shareKey = (id) => `shares/${id}.json`;
+const blobKey = (sha) => `blobs/${sha}`;
+
+async function readShare(env, id) {
+  const object = await env.SHARES.get(shareKey(id));
+
+  return object ? object.json() : null;
+}
+
+async function isOwner(request, share) {
+  const token = (request.headers.get('authorization') || '').replace(/^Bearer /, '');
+
+  return token.length > 0 && (await sha256(new TextEncoder().encode(token))) === share.tokenHash;
+}
+
+// Reads at most `max` bytes, so a lying or absent content-length cannot make us buffer more.
+async function bodyUpTo(request, max) {
+  if (Number(request.headers.get('content-length') || 0) > max) return null;
+
+  const bytes = await request.arrayBuffer();
+
+  return bytes.byteLength > max ? null : bytes;
+}
+
+const isManifest = (manifest) =>
+  typeof manifest === 'object' && manifest !== null && !Array.isArray(manifest) &&
+  Object.entries(manifest).every(([path, sha]) => path.length > 0 && path.length <= 512 && SHA.test(sha));
+
+async function create(env) {
+  const id = randomHex();
+  const token = `${randomHex()}${randomHex()}`;
+
+  await env.SHARES.put(shareKey(id), JSON.stringify({ tokenHash: await sha256(new TextEncoder().encode(token)), rev: null }));
+
+  return json({ id, token }, 201);
+}
+
+async function publish(request, env, id, share) {
+  const bytes = await bodyUpTo(request, CANVAS_MAX + 64 * 1024);
+  if (!bytes) return fail(413, 'the board is over 1 MB');
+
+  let body;
+  try {
+    body = JSON.parse(new TextDecoder().decode(bytes));
+  } catch {
+    return fail(400, 'not JSON');
+  }
+
+  const { board, canvas, manifest } = body;
+  if (typeof board !== 'string' || typeof canvas !== 'object' || canvas === null || !isManifest(manifest)) {
+    return fail(400, 'expected { board, canvas, manifest }');
+  }
+
+  const canvasText = JSON.stringify(canvas);
+  if (canvasText.length > CANVAS_MAX) return fail(413, 'the board is over 1 MB');
+
+  let total = canvasText.length;
+  for (const sha of new Set(Object.values(manifest))) {
+    const blob = await env.SHARES.head(blobKey(sha));
+    if (!blob) return fail(409, `missing blob ${sha}`);
+
+    total += blob.size;
+  }
+  if (total > SHARE_MAX) return fail(413, 'the share is over 50 MB');
+
+  const rev = await sha256(new TextEncoder().encode(JSON.stringify({ board, canvas, manifest })));
+  await env.SHARES.put(shareKey(id), JSON.stringify({ tokenHash: share.tokenHash, rev, board, canvas, manifest }));
+
+  return json({ rev });
+}
+
+async function putBlob(request, env, sha) {
+  const bytes = await bodyUpTo(request, BLOB_MAX);
+  if (!bytes) return fail(413, 'the file is over 10 MB');
+  if ((await sha256(bytes)) !== sha) return fail(400, 'the bytes do not hash to the name');
+
+  if (!(await env.SHARES.head(blobKey(sha)))) await env.SHARES.put(blobKey(sha), bytes);
+
+  return new Response(null, { status: 204 });
+}
+
+// The owner asks about any blob, to skip uploading what is stored; anyone else sees only what the share lists.
+async function getBlob(request, env, share, sha) {
+  const listed = Object.values(share.manifest || {}).includes(sha);
+  if (!listed && !(await isOwner(request, share))) return fail(404, 'no such file');
+
+  const object = request.method === 'HEAD' ? await env.SHARES.head(blobKey(sha)) : await env.SHARES.get(blobKey(sha));
+  if (!object) return fail(404, 'no such file');
+
+  const headers = {
+    'content-length': String(object.size),
+    'cache-control': listed ? 'public, max-age=31536000, immutable' : 'no-store',
+  };
+
+  return new Response(request.method === 'HEAD' ? null : object.body, { headers });
+}
+
+function getShare(request, share) {
+  if (!share.rev) return fail(404, 'nothing published yet');
+
+  const etag = `"${share.rev}"`;
+  if (request.headers.get('if-none-match') === etag) return new Response(null, { status: 304, headers: { etag } });
+
+  const { rev, board, canvas, manifest } = share;
+
+  return json({ rev, board, canvas, manifest }, 200, { etag, 'cache-control': 'no-cache' });
+}
+
+export async function onRequest({ request, env, params }) {
+  const [id, part, sha, ...rest] = params.path || [];
+  const method = request.method;
+
+  if (id === undefined) return method === 'POST' ? create(env) : fail(405, 'POST to create a share');
+  if (!ID.test(id) || rest.length > 0 || (part !== undefined && (part !== 'blob' || !SHA.test(sha || '')))) {
+    return fail(404, 'no such share');
+  }
+
+  const share = await readShare(env, id);
+  if (!share) return fail(404, 'no such share');
+
+  if (part === 'blob') {
+    if (method === 'GET' || method === 'HEAD') return getBlob(request, env, share, sha);
+    if (method !== 'PUT') return fail(405, 'GET or PUT');
+    if (!(await isOwner(request, share))) return fail(403, 'not the owner');
+
+    return putBlob(request, env, sha);
+  }
+
+  if (method === 'GET') return getShare(request, share);
+  if (method !== 'PUT' && method !== 'DELETE') return fail(405, 'GET, PUT or DELETE');
+  if (!(await isOwner(request, share))) return fail(403, 'not the owner');
+
+  if (method === 'DELETE') {
+    await env.SHARES.delete(shareKey(id));
+
+    return new Response(null, { status: 204 });
+  }
+
+  return publish(request, env, id, share);
+}
