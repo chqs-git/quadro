@@ -45,8 +45,8 @@
             style:top="{at.y}px"
             style:width="{Math.max(1, at.width)}px"
             style:height="{Math.max(1, at.height)}px"
-            style:background={paint(node.color, SECONDARY, colors.length)}
-            style:border-color={paint(outlineColor(node), PRIMARY, colors.length)}
+            style:background={paint(node.color, SECONDARY, colors.length, node.colorHex)}
+            style:border-color={paint(outlineColor(node), PRIMARY, colors.length, node.outlineColorHex)}
           ></span>
         {/each}
       </span>

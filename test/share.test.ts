@@ -64,6 +64,37 @@ test('a share is published, read, updated and taken down by its owner only', asy
   assert.equal((await call('GET', `/${id}/blob/${sha}`)).status, 404);
 });
 
+test('a locked share and its files open only with the key, and the owner can lift the lock', async () => {
+  const { id, token } = await (await call('POST', '')).json();
+  const image = new TextEncoder().encode('locked png');
+  const sha = createHash('sha256').update(image).digest('hex');
+  await call('PUT', `/${id}/blob/${sha}`, { token, body: image });
+  await call('PUT', `/${id}`, { token, body: JSON.stringify({ board: 'notes', canvas: { nodes: [], edges: [] }, manifest: { 'a.png': sha } }) });
+
+  const salt = '1'.repeat(32);
+  const key = 'a'.repeat(64);
+  const lock = JSON.stringify({ salt, key });
+  assert.equal((await call('PUT', `/${id}/lock`, { body: lock })).status, 403);
+  assert.equal((await call('PUT', `/${id}/lock`, { token, body: JSON.stringify({ salt, key: 'short' }) })).status, 400);
+  assert.equal((await call('PUT', `/${id}/lock`, { token, body: lock })).status, 204);
+
+  const refused = await call('GET', `/${id}`);
+  assert.equal(refused.status, 401);
+  assert.equal((await refused.json()).salt, salt);
+  assert.equal((await call('GET', `/${id}`, { headers: { 'x-share-key': 'b'.repeat(64) } })).status, 401);
+  assert.equal((await call('GET', `/${id}/blob/${sha}`)).status, 401);
+  assert.equal((await call('GET', `/${id}`, { headers: { 'x-share-key': key } })).status, 200);
+  const blob = await call('GET', `/${id}/blob/${sha}`, { headers: { 'x-share-key': key } });
+  assert.match(blob.headers.get('cache-control')!, /^private/);
+  assert.equal((await call('HEAD', `/${id}/blob/${sha}`, { token })).status, 200);
+
+  await call('PUT', `/${id}`, { token, body: JSON.stringify({ board: 'notes', canvas: { nodes: [], edges: [] }, manifest: { 'a.png': sha } }) });
+  assert.equal((await call('GET', `/${id}`)).status, 401);
+
+  assert.equal((await call('PUT', `/${id}/lock`, { token, body: '{}' })).status, 204);
+  assert.equal((await call('GET', `/${id}`)).status, 200);
+});
+
 test('a board over 1 MB is refused before it is stored', async () => {
   const { id, token } = await (await call('POST', '')).json();
   const huge = JSON.stringify({ board: 'big', canvas: { nodes: [{ text: 'x'.repeat(1.1 * 1024 * 1024) }], edges: [] }, manifest: {} });
@@ -77,6 +108,7 @@ function memoryFolder(): FileSystemDirectoryHandle {
   const missing = () => new DOMException('missing', 'NotFoundError');
 
   return {
+    removeEntry: async (name: string) => void (folders.delete(name) || files.delete(name)),
     getDirectoryHandle: async (name: string, options?: { create?: boolean }) => {
       if (!folders.has(name) && options?.create) folders.set(name, memoryFolder());
       return folders.get(name) ?? Promise.reject(missing());
@@ -113,7 +145,7 @@ test('a viewer copy follows new revs, fetches only changed files, and learns whe
   for (const blob of [one, two]) await call('PUT', `/${id}/blob/${shaOf(blob)}`, { token, body: blob });
 
   const rev = await publish('first', { 'a.png': shaOf(one) });
-  const copy = { id, root: memoryFolder(), board: 'notes', rev, manifest: { 'a.png': shaOf(one) } };
+  const copy = { id, root: memoryFolder(), board: 'notes', rev, manifest: { 'a.png': shaOf(one) }, key: null };
 
   assert.equal(await refreshShare(copy), true);
   assert.deepEqual(fetched, [`GET /api/share/${id}`]);
@@ -126,4 +158,31 @@ test('a viewer copy follows new revs, fetches only changed files, and learns whe
 
   await call('DELETE', `/${id}`, { token });
   assert.equal(await refreshShare(copy), false);
+});
+
+test('a viewer keeps the key that opened a locked share, and forgets it once the password changes', async () => {
+  loadCoreSync(readFileSync('core-wasm/pkg/core_wasm_bg.wasm'));
+  const { downloadShare, Locked } = await import('../src/storage/share.ts');
+
+  const kept = new Map<string, string>();
+  Object.defineProperty(globalThis, 'localStorage', {
+    configurable: true,
+    value: { getItem: (k: string) => kept.get(k) ?? null, setItem: (k: string, v: string) => void kept.set(k, v), removeItem: (k: string) => void kept.delete(k) },
+  });
+  Object.defineProperty(globalThis, 'navigator', { configurable: true, value: { storage: { getDirectory: async () => memoryFolder() } } });
+  globalThis.fetch = (async (url: string, init?: RequestInit) =>
+    call(init?.method ?? 'GET', url.replace('/api/share', ''), { headers: init?.headers as Record<string, string> })) as typeof fetch;
+
+  const { id, token } = await (await call('POST', '')).json();
+  await call('PUT', `/${id}`, { token, body: JSON.stringify({ board: 'notes', canvas: { nodes: [], edges: [] }, manifest: {} }) });
+  const lock = (key: string) => call('PUT', `/${id}/lock`, { token, body: JSON.stringify({ salt: '2'.repeat(32), key }) });
+  await lock('c'.repeat(64));
+
+  await assert.rejects(downloadShare(id), Locked);
+  await downloadShare(id, 'c'.repeat(64));
+  assert.equal((await downloadShare(id)).board, 'notes');
+
+  await lock('d'.repeat(64));
+  await assert.rejects(downloadShare(id), Locked);
+  assert.equal(kept.size, 0);
 });

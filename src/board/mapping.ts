@@ -39,6 +39,8 @@ export function toFlowNodes(canvas: Canvas, previous: readonly FlowNode[]): Flow
       parentId: parent?.id,
       zIndex: depth.get(node.id),
       selected: selected.has(node.id),
+      // Held Shift box-selects anywhere but `.nokey`; nodes take no focus, so their keys still reach the flow.
+      class: 'nokey',
       data: { node },
     };
   });
@@ -48,7 +50,7 @@ export function toFlowEdges(canvas: Canvas, slotCount: number, previous: readonl
   const selected = selectedIds(previous);
 
   return canvas.edges.map((edge) => {
-    const color = paint(edge.color, TEXT, slotCount);
+    const color = paint(edge.color, TEXT, slotCount, edge.colorHex);
     const marker = { type: MarkerType.ArrowClosed, color };
     const dash = dashPattern(edge);
 

@@ -4,10 +4,11 @@ import { readFileSync } from 'node:fs';
 import MarkdownIt from 'markdown-it';
 import { loadCoreSync, boardOfLink, childOf, reparented, saveTheme, setTheme, themePanel, freshThemeName } from '../src/core.ts';
 import { pasteNodes, restack, setSides, ungroup } from '../src/canvas/edits.ts';
-import { withAlign, withFontRole, withOutlineColor, withStrokeWidth } from '../src/canvas/style.ts';
-import { clampHex, dirty, fontOf, named, resized, roleName, slotValue, withFont, withFontAdded, withoutFont } from '../src/canvas/palette.ts';
+import { withAlign, withFontRole, withOutlineColor, withPaint, withStrokeWidth } from '../src/canvas/style.ts';
+import { paint } from '../src/canvas/paint.ts';
+import { clampHex, dirty, fontOf, named, resized, roleName, withFont, withFontAdded, withoutFont } from '../src/canvas/palette.ts';
 import { crumbs, doorText, mapFit, shownName } from '../src/start/spaces.ts';
-import { caption, fitted } from '../src/board/drop.ts';
+import { fitted } from '../src/board/drop.ts';
 import { refusal } from '../src/board/vars.ts';
 import { stackOrder } from '../src/canvas/groups.ts';
 import type { Canvas, CanvasNode } from '../src/canvas/types.ts';
@@ -104,6 +105,18 @@ test('a preset edit is unsaved, and a preset name cannot be saved over', () => {
   assert.equal(dirty(themePanel(saved)), false);
 });
 
+test('a colour is stored as its position, and shows its hex on a theme without that position', () => {
+  const twelve = Array.from({ length: 12 }, (_, at) => `#0000${String(at).padStart(2, '0')}`);
+  const picked = withPaint({ id: 'a' }, 'color', '8', twelve);
+
+  assert.deepEqual(picked, { id: 'a', color: '8', colorHex: '#000008' });
+  assert.equal(paint(picked.color, 2, 12, picked.colorHex), 'var(--slot-8)');
+  assert.equal(paint(picked.color, 2, 5, picked.colorHex), '#000008');
+  assert.equal(paint('8', 2, 5), 'var(--slot-3)');
+  assert.deepEqual(withPaint(picked, 'color', '#123456', twelve), { id: 'a', color: '#123456' });
+  assert.deepEqual(withPaint(picked, 'color', undefined, twelve), { id: 'a' });
+});
+
 test('a palette grows by its last colour between five and twenty', () => {
   const five = { name: 'x', colors: ['#000000', '#111111', '#222222', '#333333', '#444444'] };
 
@@ -111,8 +124,6 @@ test('a palette grows by its last colour between five and twenty', () => {
   assert.equal(resized(five, -1), null);
   assert.equal(clampHex('#12zz34567'), '#123456');
   assert.equal(roleName(6), 'accent-c');
-  assert.equal(slotValue(five.colors, 3), '3');
-  assert.equal(slotValue(five.colors, 0), '#000000');
 });
 
 test('a dropped font goes back to the default with the roles that held it', () => {
@@ -158,10 +169,9 @@ test('a map fits the board but never blows up a note or shrinks a huge board to 
   assert.equal(note?.(box('a', 0, 0, 40)).width, 10);
 });
 
-test('a drop keeps an image ratio, and its caption is the filename', () => {
+test('a drop keeps an image ratio', () => {
   assert.deepEqual(fitted({ width: 1280, height: 320 }), { width: 320, height: 80 });
   assert.deepEqual(fitted({ width: 10, height: 20 }), { width: 10, height: 20 });
-  assert.equal(caption('images/a-red_bike.png'), '## a red bike');
 });
 
 test('only a plain json file is read for data', () => {

@@ -8,6 +8,7 @@ const KEY = 'root';
 export interface ShareKeys {
   id: string;
   token: string;
+  locked?: boolean;
 }
 
 function openDatabase(): Promise<IDBDatabase> {

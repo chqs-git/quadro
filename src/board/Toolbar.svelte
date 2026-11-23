@@ -2,7 +2,7 @@
   import { crumbs, shownName } from '../start/spaces.ts';
   import { fly, scale } from 'svelte/transition';
   import Icon from './Icon.svelte';
-  import { publishBoard, sharedLink, stopSharing } from '../storage/share.ts';
+  import { isLocked, publishBoard, setSharePassword, sharedLink, stopSharing } from '../storage/share.ts';
   import type { BoardSession, SaveStatus } from './session.svelte.ts';
 
   interface Props {
@@ -57,22 +57,37 @@
   let sharing = $state(false);
   let shareError = $state('');
   let copied = $state(false);
+  let locked = $state(false);
 
   $effect(() => {
-    if (!session.readOnly) sharedLink(root, session.id).then((found) => (link = found));
+    if (session.readOnly) return;
+
+    sharedLink(root, session.id).then((found) => (link = found));
+    isLocked(root, session.id).then((found) => (locked = found));
   });
 
-  async function share(work: () => Promise<string | null>): Promise<void> {
+  async function share(work: () => Promise<void>): Promise<void> {
     sharing = true;
     shareError = '';
 
     try {
-      link = await work();
+      await work();
     } catch (error) {
       shareError = (error as Error).message;
     } finally {
       sharing = false;
     }
+  }
+
+  const lock = (password: string | null): Promise<void> =>
+    share(async () => {
+      await setSharePassword(root, session.id, password);
+      locked = password !== null;
+    });
+
+  function submitPassword(event: SubmitEvent & { currentTarget: HTMLFormElement }): void {
+    event.preventDefault();
+    void lock(new FormData(event.currentTarget).get('password') as string);
   }
 
   async function copyLink(): Promise<void> {
@@ -136,11 +151,22 @@
       <input class="chrome-field mono" readonly value={link} onfocus={(event) => event.currentTarget.select()} />
       <span class="actions">
         <button class="chrome-row" onclick={copyLink}>{copied ? 'Copied' : 'Copy'}</button>
-        <button class="chrome-row" disabled={sharing} onclick={() => share(() => stopSharing(root, session.id).then(() => null))}>Stop sharing</button>
+        <button class="chrome-row" disabled={sharing} onclick={() => share(async () => { await stopSharing(root, session.id); link = null; locked = false; })}>Stop sharing</button>
       </span>
+      {#if locked}
+        <span class="actions">
+          <p class="grow">Viewers need the password.</p>
+          <button class="chrome-row" disabled={sharing} onclick={() => lock(null)}>Remove password</button>
+        </span>
+      {:else}
+        <form class="actions" onsubmit={submitPassword}>
+          <input class="chrome-field chrome-secret grow" name="password" placeholder="Password" autocomplete="off" autocapitalize="off" spellcheck="false" required />
+          <button class="chrome-row" disabled={sharing}>Set</button>
+        </form>
+      {/if}
     {:else if link === null}
       <p>Anyone with the link sees the board as it is now, with its images, fonts and data. Your later edits reach them as you save.</p>
-      <button class="chrome-row" disabled={sharing} onclick={() => share(() => publishBoard(root, session.id))}>Create link</button>
+      <button class="chrome-row" disabled={sharing} onclick={() => share(async () => void (link = await publishBoard(root, session.id)))}>Create link</button>
     {/if}
     {#if sharing}<span class="spinner"></span>{/if}
     {#if shareError}<p class="error">{shareError}</p>{/if}
@@ -268,7 +294,12 @@
   }
   .actions {
     display: flex;
+    align-items: center;
     gap: var(--space-1);
+  }
+  .grow {
+    flex-grow: 1;
+    min-width: 0;
   }
   .agents {
     right: var(--space-3);

@@ -54,6 +54,15 @@ export function withKey<T extends Styled>(item: T, key: string, value: unknown, 
   return (value === unset || value === undefined || value === '' ? rest : { ...rest, [key]: value }) as T;
 }
 
+export const hexKey = (key: string): string => `${key}Hex`;
+
+// A position follows the theme; the hex beside it is kept for a theme that lacks the position.
+export function withPaint<T extends Styled>(item: T, key: string, value: string | undefined, colors: readonly string[]): T {
+  const hex = value !== undefined && /^\d+$/.test(value) ? colors[Number(value)] : undefined;
+
+  return withKey(withKey(item, key, value, undefined), hexKey(key), hex, undefined);
+}
+
 // Each default is written as no key, as core's style setters do.
 export const withStrokeWidth = <T extends Styled>(item: T, weight: number): T => withKey(item, 'strokeWidth', weight, MID_STROKE);
 export const withOutlineColor = <T extends Styled>(item: T, color: string | undefined): T => withKey(item, 'outlineColor', color, undefined);
