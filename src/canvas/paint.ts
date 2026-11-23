@@ -9,8 +9,11 @@ const SLOT = /^\d+$/;
 
 export const slotVariable = (slot: number, slotCount: number): string => `var(--slot-${slot % Math.max(1, slotCount)})`;
 
-export function paint(color: unknown, fallbackSlot: number, slotCount: number): string {
-  if (typeof color === 'string' && SLOT.test(color)) return slotVariable(Number(color), slotCount);
+// `hex` is what the position showed when it was picked, for a theme too short to have it.
+export function paint(color: unknown, fallbackSlot: number, slotCount: number, hex?: unknown): string {
+  if (typeof color === 'string' && SLOT.test(color)) {
+    return Number(color) >= slotCount && typeof hex === 'string' && HEX.test(hex) ? hex : slotVariable(Number(color), slotCount);
+  }
   if (typeof color === 'string' && HEX.test(color)) return color;
 
   return slotVariable(fallbackSlot, slotCount);

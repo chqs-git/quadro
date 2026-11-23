@@ -1,4 +1,5 @@
 // Shares live in the `SHARES` R2 bucket: `shares/<id>.json` per share, `blobs/<sha256>` once per file content.
+// A locked share's viewer sends the PBKDF2 key their browser derived from the password, never the password.
 // A rate-limit rule on `POST /api/share` lives in the Cloudflare dashboard, not here.
 const MB = 1024 * 1024;
 const CANVAS_MAX = 1 * MB;
@@ -7,6 +8,7 @@ const SHARE_MAX = 50 * MB;
 
 const ID = /^[0-9a-f]{32}$/;
 const SHA = /^[0-9a-f]{64}$/;
+const SALT = /^[0-9a-f]{32}$/;
 
 const hex = (bytes) => [...new Uint8Array(bytes)].map((byte) => byte.toString(16).padStart(2, '0')).join('');
 const randomHex = () => hex(crypto.getRandomValues(new Uint8Array(16)));
@@ -30,6 +32,18 @@ async function isOwner(request, share) {
 
   return token.length > 0 && (await sha256(new TextEncoder().encode(token))) === share.tokenHash;
 }
+
+async function isUnlocked(request, share) {
+  if (!share.lock) return true;
+
+  const key = request.headers.get('x-share-key') || '';
+  const got = SHA.test(key) ? await sha256(new TextEncoder().encode(key)) : null;
+  console.log('[share] unlock attempt', { key, keyHash: got, storedHash: share.lock.keyHash, salt: share.lock.salt, ok: got === share.lock.keyHash });
+
+  return got !== null && got === share.lock.keyHash;
+}
+
+const locked = (share) => json({ error: 'this board needs a password', salt: share.lock.salt }, 401);
 
 // Reads at most `max` bytes, so a lying or absent content-length cannot make us buffer more.
 async function bodyUpTo(request, max) {
@@ -82,9 +96,37 @@ async function publish(request, env, id, share) {
   if (total > SHARE_MAX) return fail(413, 'the share is over 50 MB');
 
   const rev = await sha256(new TextEncoder().encode(JSON.stringify({ board, canvas, manifest })));
-  await env.SHARES.put(shareKey(id), JSON.stringify({ tokenHash: share.tokenHash, rev, board, canvas, manifest }));
+  console.log('[share] publish', { id, rev, lockSalt: share.lock?.salt ?? null });
+  await env.SHARES.put(shareKey(id), JSON.stringify({ ...share, rev, board, canvas, manifest }));
 
   return json({ rev });
+}
+
+// `{ salt, key }` locks the share, `{}` unlocks it.
+async function setLock(request, env, id, share) {
+  const bytes = await bodyUpTo(request, 1024);
+  let body;
+  try {
+    body = JSON.parse(new TextDecoder().decode(bytes || new ArrayBuffer(0)));
+  } catch {
+    return fail(400, 'not JSON');
+  }
+
+  const { salt, key } = body || {};
+  const { lock: _, ...unlocked } = share;
+  if (salt === undefined && key === undefined) {
+    console.log('[share] lock removed', { id });
+    await env.SHARES.put(shareKey(id), JSON.stringify(unlocked));
+
+    return new Response(null, { status: 204 });
+  }
+  if (!SALT.test(salt || '') || !SHA.test(key || '')) return fail(400, 'expected { salt, key }');
+
+  const lock = { salt, keyHash: await sha256(new TextEncoder().encode(key)) };
+  console.log('[share] lock set', { id, salt, key, keyHash: lock.keyHash, replacedSalt: share.lock?.salt ?? null });
+  await env.SHARES.put(shareKey(id), JSON.stringify({ ...unlocked, lock }));
+
+  return new Response(null, { status: 204 });
 }
 
 async function putBlob(request, env, sha) {
@@ -100,21 +142,24 @@ async function putBlob(request, env, sha) {
 // The owner asks about any blob, to skip uploading what is stored; anyone else sees only what the share lists.
 async function getBlob(request, env, share, sha) {
   const listed = Object.values(share.manifest || {}).includes(sha);
-  if (!listed && !(await isOwner(request, share))) return fail(404, 'no such file');
+  const owner = await isOwner(request, share);
+  if (!listed && !owner) return fail(404, 'no such file');
+  if (!owner && !(await isUnlocked(request, share))) return locked(share);
 
   const object = request.method === 'HEAD' ? await env.SHARES.head(blobKey(sha)) : await env.SHARES.get(blobKey(sha));
   if (!object) return fail(404, 'no such file');
 
   const headers = {
     'content-length': String(object.size),
-    'cache-control': listed ? 'public, max-age=31536000, immutable' : 'no-store',
+    'cache-control': !listed ? 'no-store' : share.lock ? 'private, max-age=31536000, immutable' : 'public, max-age=31536000, immutable',
   };
 
   return new Response(request.method === 'HEAD' ? null : object.body, { headers });
 }
 
-function getShare(request, share) {
+async function getShare(request, share) {
   if (!share.rev) return fail(404, 'nothing published yet');
+  if (!(await isUnlocked(request, share))) return locked(share);
 
   const etag = `"${share.rev}"`;
   if (request.headers.get('if-none-match') === etag) return new Response(null, { status: 304, headers: { etag } });
@@ -129,7 +174,8 @@ export async function onRequest({ request, env, params }) {
   const method = request.method;
 
   if (id === undefined) return method === 'POST' ? create(env) : fail(405, 'POST to create a share');
-  if (!ID.test(id) || rest.length > 0 || (part !== undefined && (part !== 'blob' || !SHA.test(sha || '')))) {
+  const route = part === undefined || (part === 'blob' && SHA.test(sha || '')) || (part === 'lock' && sha === undefined);
+  if (!ID.test(id) || rest.length > 0 || !route) {
     return fail(404, 'no such share');
   }
 
@@ -142,6 +188,13 @@ export async function onRequest({ request, env, params }) {
     if (!(await isOwner(request, share))) return fail(403, 'not the owner');
 
     return putBlob(request, env, sha);
+  }
+
+  if (part === 'lock') {
+    if (method !== 'PUT') return fail(405, 'PUT');
+    if (!(await isOwner(request, share))) return fail(403, 'not the owner');
+
+    return setLock(request, env, id, share);
   }
 
   if (method === 'GET') return getShare(request, share);

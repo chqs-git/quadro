@@ -5,15 +5,10 @@ export const MAX_COLORS = 20;
 export const DEFAULT_FONT = 'JetBrains Mono';
 const ROLES = ['background', 'primary', 'secondary', 'accent', 'text'];
 const FONT_ROLE_COUNT = 3;
-const PRESET_SLOTS = 6;
 const ALIASES: Record<string, string> = { '': 'tokyo-night-dark', dark: 'tokyo-night-dark', light: 'tokyo-night-light' };
 
 export const roleName = (slot: number): string =>
   ROLES[slot] ?? `accent-${String.fromCharCode('b'.charCodeAt(0) + slot - ROLES.length)}`;
-
-// Inside the spec's six slots the index is what makes a retheme move the node; past them it is the hex.
-export const slotValue = (colors: readonly string[], slot: number): string =>
-  slot >= 1 && slot <= PRESET_SLOTS ? String(slot) : (colors[slot] ?? '');
 
 export type Named = 'preset' | 'custom' | 'new';
 

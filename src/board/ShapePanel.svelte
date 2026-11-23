@@ -8,7 +8,7 @@
 <script lang="ts">
   import { fly, scale } from 'svelte/transition';
   import { PRIMARY, SECONDARY, TEXT, paint } from '../canvas/paint.ts';
-  import { roleName, slotValue } from '../canvas/palette.ts';
+  import { roleName } from '../canvas/palette.ts';
   import {
     ALIGNS,
     DASHES,
@@ -16,17 +16,14 @@
     STROKE_WEIGHTS,
     dash,
     fontRole,
-    outlineColor,
     strokeWeight,
     textAlign,
-    textColor,
+    hexKey,
     withAlign,
     withDash,
     withFontRole,
-    withKey,
-    withOutlineColor,
+    withPaint,
     withStrokeWidth,
-    withTextColor,
   } from '../canvas/style.ts';
   import { CIRCLE_SIDES, MIN_SIDES, restack, setSides, sidesOf, updateEdge, updateNode, type Depth } from '../canvas/edits.ts';
   import type { Canvas } from '../canvas/types.ts';
@@ -46,7 +43,9 @@
   type Row = ColorRow | 'font';
 
   interface Paint {
+    key: string;
     names: string | undefined;
+    hex: unknown;
     fallback: number;
   }
 
@@ -56,6 +55,7 @@
     { depth: 'ahead', icon: 'forward', title: 'send forward' },
     { depth: 'front', icon: 'to_front', title: 'send to top' },
   ];
+  const HEX = /^#[0-9a-f]{6}$/i;
   const CIRCLE_WORDS = ['circle', 'c', 'o', '∞'];
   const BAR_BASE = 3;
   const STROKE_SCALES = [0.5, 1, 2];
@@ -67,18 +67,15 @@
   const slotCount = $derived(theme.colors.length);
 
   // The spec's colour is a node's background and an edge's line; outline and text are ours on both.
+  const paintAt = (key: string, fallback: number): Paint => {
+    const names = item[key];
+
+    return { key, names: typeof names === 'string' && names !== '' ? names : undefined, hex: item[hexKey(key)], fallback };
+  };
   const paints = $derived<Record<ColorRow, Paint | null>>(
     target.kind === 'node'
-      ? {
-          background: { names: target.node.color, fallback: SECONDARY },
-          outline: { names: outlineColor(target.node), fallback: PRIMARY },
-          text: { names: textColor(target.node), fallback: TEXT },
-        }
-      : {
-          background: null,
-          outline: { names: target.edge.color, fallback: TEXT },
-          text: { names: textColor(target.edge), fallback: TEXT },
-        },
+      ? { background: paintAt('color', SECONDARY), outline: paintAt('outlineColor', PRIMARY), text: paintAt('textColor', TEXT) }
+      : { background: null, outline: paintAt('color', TEXT), text: paintAt('textColor', TEXT) },
   );
   // An edge has no body and no font, so neither list stays open over one.
   const shownRow = $derived(opened === 'font' ? (target.kind === 'node' ? 'font' : null) : opened && paints[opened] ? opened : null);
@@ -94,20 +91,19 @@
     session.apply((canvas: Canvas) => (target.kind === 'node' ? updateNode(canvas, id, change) : updateEdge(canvas, id, change)));
   }
 
-  function setColor(row: ColorRow, value: string | undefined): void {
+  function setColor(paintOf: Paint, value: string | undefined): void {
     opened = null;
-
-    if (row === 'text') return edit((item) => withTextColor(item, value));
-    if (row === 'outline' && target.kind === 'node') return edit((item) => withOutlineColor(item, value));
-
-    edit((item) => withKey(item, 'color', value, undefined));
+    edit((item) => withPaint(item, paintOf.key, value, theme.colors));
   }
 
   const nameOf = (paintOf: Paint): string =>
     paintOf.names === undefined ? roleName(paintOf.fallback) : /^\d+$/.test(paintOf.names) ? roleName(Number(paintOf.names)) : paintOf.names;
 
   const isPicked = (paintOf: Paint, slot: number): boolean =>
-    paintOf.names === undefined ? slot === paintOf.fallback : paintOf.names === slotValue(theme.colors, slot);
+    paintOf.names === undefined ? slot === paintOf.fallback : paintOf.names === String(slot);
+
+  const hexOf = (paintOf: Paint): string =>
+    paintOf.names && HEX.test(paintOf.names) ? paintOf.names : (theme.colors[Number(paintOf.names ?? paintOf.fallback)] ?? '#000000');
 
   const toggle = (row: Row): void => {
     opened = opened === row ? null : row;
@@ -130,13 +126,18 @@
     <span class="label">{row}</span>
     <div class="anchor">
       <button class="chrome-row chip" class:on={shownRow === row} onclick={() => toggle(row)}>
-        <span class="chrome-dot" style:background={paint(paintOf.names, paintOf.fallback, slotCount)}></span>
+        <span class="chrome-dot" style:background={paint(paintOf.names, paintOf.fallback, slotCount, paintOf.hex)}></span>
         {nameOf(paintOf)}
       </button>
       {#if shownRow === row}
         <div class="chrome-menu dropdown" role="listbox" transition:scale={{ start: 0.96, duration: 120 }}>
+          <label class="chrome-row">
+            <Icon name="plus" />
+            new
+            <input class="picker" type="color" value={hexOf(paintOf)} onchange={(event) => setColor(paintOf, event.currentTarget.value)} />
+          </label>
           {#each theme.colors as color, slot (slot)}
-            <button class="chrome-row" class:on={isPicked(paintOf, slot)} onclick={() => setColor(row, slot === paintOf.fallback ? undefined : slotValue(theme.colors, slot))}>
+            <button class="chrome-row" class:on={isPicked(paintOf, slot)} onclick={() => setColor(paintOf, slot === paintOf.fallback ? undefined : String(slot))}>
               <span class="chrome-dot" style:background={color}></span>
               {roleName(slot)}
             </button>
@@ -284,6 +285,13 @@
     max-height: 14em;
     overflow-y: auto;
     transform-origin: top;
+  }
+  /* Kept in the layout, not hidden: a hidden colour input will not open its picker everywhere. */
+  .picker {
+    position: absolute;
+    width: 0;
+    height: 0;
+    opacity: 0;
   }
   .chip {
     overflow: hidden;

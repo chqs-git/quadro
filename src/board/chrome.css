@@ -13,6 +13,7 @@
   --selected: color-mix(in srgb, var(--accent) 24%, transparent);
   --edge: color-mix(in srgb, var(--fg) 18%, transparent);
   --warn: #e0af68;
+  --guide: #f5d547;
 }
 
 :root {
@@ -146,6 +147,11 @@ input:focus-visible {
   gap: 2px;
   max-height: 160px;
   overflow-y: auto;
+}
+
+/* A password drawn as dots in a text field: macOS turns off dead keys and accents in a real password field. */
+.chrome-secret {
+  -webkit-text-security: disc;
 }
 
 .chrome-field {

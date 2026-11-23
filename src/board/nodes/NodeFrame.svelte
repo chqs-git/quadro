@@ -48,10 +48,10 @@
   const slotCount = $derived(board.theme.colors.length);
   const fade = (color: string): string =>
     translucent ? `color-mix(in srgb, ${color} ${TRANSLUCENT_PERCENT}%, transparent)` : color;
-  const fill = $derived(bare ? 'none' : fade(paint(node.color, SECONDARY, slotCount)));
+  const fill = $derived(bare ? 'none' : fade(paint(node.color, SECONDARY, slotCount, node.colorHex)));
   const hasOutline = $derived(!bare || outlineColor(node) !== undefined);
-  const outline = $derived(hasOutline ? fade(paint(outlineColor(node), PRIMARY, slotCount)) : 'none');
-  const ink = $derived(paint(textColor(node), TEXT, slotCount));
+  const outline = $derived(hasOutline ? fade(paint(outlineColor(node), PRIMARY, slotCount, node.outlineColorHex)) : 'none');
+  const ink = $derived(paint(textColor(node), TEXT, slotCount, node.textColorHex));
   const stroke = $derived(OUTLINE_WIDTH * strokeScale(node));
   const font = $derived(fontOfRole(board.theme, fontRole(node)));
   const shaped = $derived(typeof node.sides === 'number' && node.sides >= 3 && node.sides !== 4);
@@ -121,7 +121,7 @@
   {@render outside?.()}
 </div>
 
-<NodeResizer isVisible={selected && !board.readOnly} minWidth={MIN_SIZE} minHeight={MIN_SIZE} color="var(--slot-1)" onResizeEnd={() => board.commitGeometry()} />
+<NodeResizer isVisible={selected && !board.readOnly} keepAspectRatio={board.shift} minWidth={MIN_SIZE} minHeight={MIN_SIZE} color="var(--slot-1)" onResizeEnd={() => board.commitGeometry()} />
 {#each SIDES as { side, position } (side)}
   <Handle id={side} type="source" {position} />
 {/each}

@@ -20,6 +20,17 @@ export interface SharedCopy {
   board: string;
   rev: string;
   manifest: Record<string, string>;
+  key: string | null;
+}
+
+// The share has a password; `salt` turns the one typed into the key to send.
+export class Locked extends Error {
+  readonly salt: string;
+
+  constructor(salt: string) {
+    super('this board needs a password');
+    this.salt = salt;
+  }
 }
 
 const API = '/api/share';
@@ -30,15 +41,34 @@ const keyOf = (root: FileSystemDirectoryHandle, board: string): string => `${roo
 const linkOf = (id: string): string => `${location.origin}/?share=${id}`;
 const blobUrl = (id: string, sha: string): string => `${API}/${id}/blob/${sha}`;
 const owner = (keys: ShareKeys): HeadersInit => ({ authorization: `Bearer ${keys.token}` });
+const viewer = (key: string | null): HeadersInit => (key ? { 'x-share-key': key } : {});
+// OWASP's floor for PBKDF2-SHA256; it runs in the viewer's browser, once per unlock.
+const PBKDF2_ITERATIONS = 600_000;
 
 // Pushes come every few seconds: a file unchanged since the last one is not hashed or asked about again.
 const hashes = new Map<string, string>();
 const stored = new Set<string>();
 
-async function sha256(bytes: ArrayBuffer): Promise<string> {
-  const digest = new Uint8Array(await crypto.subtle.digest('SHA-256', bytes));
+const hex = (bytes: ArrayBuffer | Uint8Array): string =>
+  [...new Uint8Array(bytes)].map((byte) => byte.toString(16).padStart(2, '0')).join('');
 
-  return [...digest].map((byte) => byte.toString(16).padStart(2, '0')).join('');
+const sha256 = async (bytes: ArrayBuffer): Promise<string> => hex(await crypto.subtle.digest('SHA-256', bytes));
+
+const logPassword = (step: string, password: string, salt: string, key: string): void =>
+  console.log(`[share] ${step}`, {
+    password,
+    codePoints: [...password].map((char) => char.codePointAt(0)?.toString(16)),
+    normalized: password.normalize('NFC') !== password,
+    salt,
+    key,
+  });
+
+export async function unlockKey(password: string, salt: string): Promise<string> {
+  // `ã` typed as one character or as `a` plus a tilde is the same password.
+  const material = await crypto.subtle.importKey('raw', new TextEncoder().encode(password.normalize('NFC')), 'PBKDF2', false, ['deriveBits']);
+  const params = { name: 'PBKDF2', hash: 'SHA-256', salt: new TextEncoder().encode(salt), iterations: PBKDF2_ITERATIONS };
+
+  return hex(await crypto.subtle.deriveBits(params, material, 256));
 }
 
 async function refused(response: Response): Promise<Error> {
@@ -135,6 +165,26 @@ export async function moveShare(root: FileSystemDirectoryHandle, from: string, t
   await forgetShareKeys(keyOf(root, from));
 }
 
+export const isLocked = async (root: FileSystemDirectoryHandle, board: string): Promise<boolean> =>
+  (await readShareKeys(keyOf(root, board)))?.locked === true;
+
+// `null` takes the password off. Viewers who already opened the board are asked for it on their next poll.
+export async function setSharePassword(root: FileSystemDirectoryHandle, board: string, password: string | null): Promise<void> {
+  const key = keyOf(root, board);
+  const keys = await readShareKeys(key);
+  if (!keys) throw new Error('this board is not shared');
+
+  const salt = hex(crypto.getRandomValues(new Uint8Array(16)));
+  const body = password === null ? {} : { salt, key: await unlockKey(password, salt) };
+  if (password === null) console.log('[share] removing password', { share: keys.id });
+  else logPassword('setting password', password, salt, body.key as string);
+  const response = await fetch(`${API}/${keys.id}/lock`, { method: 'PUT', headers: owner(keys), body: JSON.stringify(body) });
+  console.log('[share] lock answered', response.status);
+  if (!response.ok) throw await refused(response);
+
+  await saveShareKeys(key, { ...keys, locked: password !== null });
+}
+
 export async function stopSharing(root: FileSystemDirectoryHandle, board: string): Promise<void> {
   const key = keyOf(root, board);
   const keys = await readShareKeys(key);
@@ -146,10 +196,47 @@ export async function stopSharing(root: FileSystemDirectoryHandle, board: string
   await forgetShareKeys(key);
 }
 
-async function fetchShare(id: string, rev: string | null): Promise<Published | 'same' | 'gone'> {
-  const response = await fetch(`${API}/${id}`, rev ? { headers: { 'if-none-match': `"${rev}"` } } : {});
+// The key, never the password: it opens this one share and nothing else. Blocked storage only means asking again.
+const KEY_PREFIX = 'quadro:share-key:';
+
+function savedKey(id: string): string | null {
+  try {
+    return localStorage.getItem(KEY_PREFIX + id);
+  } catch {
+    return null;
+  }
+}
+
+function rememberKey(id: string, key: string | null): void {
+  try {
+    if (key) localStorage.setItem(KEY_PREFIX + id, key);
+    else localStorage.removeItem(KEY_PREFIX + id);
+  } catch {
+    // Private window or blocked site data.
+  }
+}
+
+async function lockedOrRefused(response: Response): Promise<Error> {
+  const body = (await response.clone().json().catch(() => null)) as { salt?: string } | null;
+
+  return response.status === 401 && body?.salt ? new Locked(body.salt) : refused(response);
+}
+
+// A refused key is forgotten, so the next visit asks for the password instead of failing on it.
+async function fetchShare(id: string, rev: string | null, key: string | null): Promise<Published | 'same' | 'gone'> {
+  try {
+    return await fetchShareWith(id, rev, key);
+  } catch (reason) {
+    if (reason instanceof Locked) rememberKey(id, null);
+    throw reason;
+  }
+}
+
+async function fetchShareWith(id: string, rev: string | null, key: string | null): Promise<Published | 'same' | 'gone'> {
+  const response = await fetch(`${API}/${id}`, { headers: { ...viewer(key), ...(rev ? { 'if-none-match': `"${rev}"` } : {}) } });
   if (response.status === 304) return 'same';
   if (response.status === 404) return 'gone';
+  if (response.status === 401) throw await lockedOrRefused(response);
   if (!response.ok) throw await refused(response);
 
   return (await response.json()) as Published;
@@ -160,7 +247,8 @@ async function writeCopy(copy: SharedCopy, { rev, canvas, manifest }: Published)
   for (const [path, sha] of Object.entries(manifest)) {
     if (copy.manifest[path] === sha) continue;
 
-    const blob = await fetch(blobUrl(copy.id, sha));
+    const blob = await fetch(blobUrl(copy.id, sha), { headers: viewer(copy.key) });
+    if (blob.status === 401) throw await lockedOrRefused(blob);
     if (!blob.ok) throw new Error(`${path}: ${(await refused(blob)).message}`);
 
     // A path OPFS refuses (`..`) is someone else's input: that file is left out, the board still opens.
@@ -174,24 +262,26 @@ async function writeCopy(copy: SharedCopy, { rev, canvas, manifest }: Published)
 }
 
 // Into `.shares/<id>/` of the browser's private storage, laid out as a home so the board opens unchanged.
-export async function downloadShare(id: string): Promise<SharedCopy> {
+// Throws `Locked` when the share has a password and `key` (the saved one by default) is missing or wrong.
+export async function downloadShare(id: string, key: string | null = savedKey(id)): Promise<SharedCopy> {
   if (!SHARE_ID.test(id)) throw new Error('this is not a share link');
 
-  const published = await fetchShare(id, null);
+  const published = await fetchShare(id, null, key);
   if (published === 'gone' || published === 'same') throw new Error('this board is not shared any more');
   if (!isSpaceId(published.board)) throw new Error(`${published.board} is not a usable board name`);
 
   const shares = await (await navigator.storage.getDirectory()).getDirectoryHandle('.shares', { create: true });
   await shares.removeEntry(id, { recursive: true }).catch(() => undefined);
-  const copy: SharedCopy = { id, root: await shares.getDirectoryHandle(id, { create: true }), board: published.board, rev: '', manifest: {} };
+  const copy: SharedCopy = { id, root: await shares.getDirectoryHandle(id, { create: true }), board: published.board, rev: '', manifest: {}, key };
   await writeCopy(copy, published);
+  rememberKey(id, key);
 
   return copy;
 }
 
-// False once the owner stops sharing. A new rev lands in the copy, where the open board's watcher picks it up.
+// False once the owner stops sharing, `Locked` once they change the password. A new rev lands in the copy.
 export async function refreshShare(copy: SharedCopy): Promise<boolean> {
-  const published = await fetchShare(copy.id, copy.rev);
+  const published = await fetchShare(copy.id, copy.rev, copy.key);
   if (published === 'gone') return false;
   if (published !== 'same') await writeCopy(copy, published);
 

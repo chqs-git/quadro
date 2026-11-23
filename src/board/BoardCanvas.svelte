@@ -34,7 +34,7 @@
   import { isFontFile, uploadFile } from '../storage/transfer.ts';
   import { doorText } from '../start/spaces.ts';
   import { provideBoard } from './context.ts';
-  import { CAPTION_SIZE, caption, fitted, imageSize } from './drop.ts';
+  import { fitted, imageSize } from './drop.ts';
   import { dataFiles } from './vars.ts';
   import { VisualLayer } from './layer.svelte.ts';
   import { absoluteRect, toFlowEdges, toFlowNodes, type FlowEdge, type FlowNode } from './mapping.ts';
@@ -78,6 +78,8 @@
   const NEW_GROUP_SIZE = { width: 400, height: 300 };
   const GROUP_PADDING = 40;
   const NUDGE = { step: 1, far: 10 };
+  // How far a Shift drag goes before it picks the axis it is locked to.
+  const AXIS_LOCK_PX = 4;
   // A press that moved less than this is a click, and a click drops a node of the default size.
   const SWEEP_MIN_PX = 8;
   const MIDDLE_BUTTON = 1;
@@ -94,6 +96,9 @@
   let dropTargetId: string | null = $state(null);
   // Held ⌘ or Ctrl turns a left drag from a pan into drawing a node.
   let drawing = $state(false);
+  let shift = $state(false);
+  let dragStart: { positions: Map<string, { x: number; y: number }>; center: { x: number; y: number }; axis: 'x' | 'y' | null } | null = null;
+  let guide: { horizontal: boolean; at: number } | null = $state(null);
   let panel: Panel = $state(null);
   let menu: { x: number; y: number; items: MenuItem[] } | null = $state(null);
   let draft: { x: number; y: number; at: { x: number; y: number } } | null = $state(null);
@@ -252,6 +257,79 @@
     session.apply((canvas) => placeNodes(canvas, rects));
   }
 
+  function startDrag(dragged: readonly FlowNode[]): void {
+    const lead = dragged[0] && flow.getInternalNode(dragged[0].id);
+    const rect = lead ? absoluteRect(lead) : { x: 0, y: 0, width: 0, height: 0 };
+
+    dragStart = {
+      positions: new Map(dragged.map((node) => [node.id, node.position])),
+      center: { x: rect.x + rect.width / 2, y: rect.y + rect.height / 2 },
+      axis: null,
+    };
+  }
+
+  // Held Shift locks a drag to the axis it first moved along; this is the move it takes back.
+  function offAxis(dragged: readonly FlowNode[]): { x: number; y: number } | null {
+    const lead = dragged[0];
+    const from = lead && dragStart?.positions.get(lead.id);
+    if (!shift || !dragStart || !from) return null;
+
+    const dx = lead.position.x - from.x;
+    const dy = lead.position.y - from.y;
+    if (!dragStart.axis && Math.max(Math.abs(dx), Math.abs(dy)) >= AXIS_LOCK_PX) dragStart.axis = Math.abs(dx) >= Math.abs(dy) ? 'x' : 'y';
+
+    if (dragStart.axis === 'x') return { x: 0, y: dy };
+    if (dragStart.axis === 'y') return { x: dx, y: 0 };
+
+    return { x: dx, y: dy };
+  }
+
+  function showGuide(locked: boolean): void {
+    const axis = dragStart?.axis;
+    if (!locked || !axis || !dragStart) return void (guide = null);
+
+    const at = flow.flowToScreenPosition(dragStart.center);
+    guide = axis === 'x' ? { horizontal: true, at: at.y } : { horizontal: false, at: at.x };
+  }
+
+  function drag(dragged: readonly FlowNode[]): void {
+    const back = offAxis(dragged);
+    showGuide(back !== null);
+
+    if (back) {
+      const at = new Map(dragged.map((node) => [node.id, node.position]));
+      // Svelte Flow lands the drag's own positions in a microtask, so the lock goes in after them.
+      queueMicrotask(() => {
+        nodes = nodes.map((node) => {
+          const position = at.get(node.id);
+
+          return position ? { ...node, position: { x: position.x - back.x, y: position.y - back.y } } : node;
+        });
+      });
+    }
+
+    showDropTarget(dragged);
+  }
+
+  function endDrag(dragged: readonly FlowNode[]): void {
+    const back = offAxis(dragged);
+    dragStart = null;
+    guide = null;
+    if (!back) return commitGeometry();
+
+    queueMicrotask(() => {
+      const rects = currentRects();
+      for (const id of withDescendants(session.canvas.nodes, new Set(dragged.map((node) => node.id)))) {
+        const rect = rects.get(id);
+        if (rect) rects.set(id, { ...rect, x: rect.x - back.x, y: rect.y - back.y });
+      }
+
+      dropTargetId = null;
+      session.apply((canvas) => placeNodes(canvas, rects));
+      nodes = toFlowNodes(session.canvas, nodes);
+    });
+  }
+
   function showDropTarget(dragged: readonly FlowNode[]): void {
     const rects = currentRects();
     const placed = session.canvas.nodes.map((node) => ({ ...node, ...rects.get(node.id) }));
@@ -277,6 +355,9 @@
     },
     get readOnly() {
       return readOnly;
+    },
+    get shift() {
+      return shift;
     },
     layer,
     setNodeText: (id, text) => session.apply((canvas) => setNodeText(canvas, id, text)),
@@ -396,14 +477,7 @@
       }
 
       const size = fitted(await imageSize(file));
-      const at = toFlow(screen);
-      const above = { x: at.x, y: at.y - (size.height + CAPTION_SIZE.height) / 2 };
-
-      session.apply((canvas) => {
-        const image = withNode(canvas, { type: 'file', file: path, ...centredAt(at, size) });
-
-        return withNode(image.canvas, { type: 'text', text: caption(path), ...centredAt(above, CAPTION_SIZE) }).canvas;
-      });
+      createNode({ type: 'file', file: path, ...centredAt(toFlow(screen), size) });
     } catch (error) {
       notify((error as Error).message);
     }
@@ -473,8 +547,9 @@
     if (!readOnly && isPane(event.target)) createTextNode(centredAt(toFlow({ x: event.clientX, y: event.clientY }), NEW_NODE_SIZE));
   }
 
-  const watchDrawKey = (event: KeyboardEvent): void => {
+  const watchKeys = (event: KeyboardEvent): void => {
     drawing = event.metaKey || event.ctrlKey;
+    shift = event.shiftKey;
   };
 
   function startSweep(event: PointerEvent): void {
@@ -536,7 +611,7 @@
   }
 
   function keys(event: KeyboardEvent): void {
-    watchDrawKey(event);
+    watchKeys(event);
     if (!isTyping(event.target) && shortcut(event)) event.preventDefault();
   }
 
@@ -562,8 +637,8 @@
   }
 </script>
 
-<svelte:window onkeydown={keys} onpaste={paste} onpointermove={track} onpointerup={endSweep} onblur={() => (drawing = false)} onkeyup={(event) => {
-    watchDrawKey(event);
+<svelte:window onkeydown={keys} onpaste={paste} onpointermove={track} onpointerup={endSweep} onblur={() => (drawing = shift = false)} onkeyup={(event) => {
+    watchKeys(event);
     if (event.key.startsWith('Arrow')) session.settle();
   }} />
 
@@ -590,16 +665,19 @@
     nodesConnectable={!readOnly}
     nodesDraggable={!readOnly}
     disableKeyboardA11y
+    nodesFocusable={false}
     onlyRenderVisibleElements
     minZoom={0.05}
     maxZoom={8}
     fitView
     forceColorMode="dark"
     proOptions={{ hideAttribution: true }}
-    onnodedrag={({ nodes: dragged }) => showDropTarget(dragged)}
-    onselectiondrag={(_, dragged) => showDropTarget(dragged)}
-    onnodedragstop={commitGeometry}
-    onselectiondragstop={commitGeometry}
+    onnodedragstart={({ nodes: dragged }) => startDrag(dragged)}
+    onselectiondragstart={(_, dragged) => startDrag(dragged)}
+    onnodedrag={({ nodes: dragged }) => drag(dragged)}
+    onselectiondrag={(_, dragged) => drag(dragged)}
+    onnodedragstop={({ nodes: dragged }) => endDrag(dragged)}
+    onselectiondragstop={(_, dragged) => endDrag(dragged)}
     onconnect={connect}
     ondelete={remove}
     onnodeclick={({ node }) => clickNode(node.id)}
@@ -620,6 +698,9 @@
     <ThemePanel {session} />
   {:else if panel === 'scripts'}
     <ScriptPanel {session} {engine} errors={scriptErrors} onclose={() => (panel = null)} />
+  {/if}
+  {#if guide}
+    <div class="guide" class:horizontal={guide.horizontal} style:top={guide.horizontal ? `${guide.at}px` : undefined} style:left={guide.horizontal ? undefined : `${guide.at}px`}></div>
   {/if}
   {#if sweep}
     <div
@@ -674,6 +755,22 @@
   .canvas :global(.svelte-flow__node.selected .svelte-flow__handle) {
     opacity: 1;
     pointer-events: all;
+  }
+  .guide {
+    position: fixed;
+    z-index: 13;
+    top: 0;
+    bottom: 0;
+    width: 1px;
+    background: var(--guide);
+    pointer-events: none;
+  }
+  .guide.horizontal {
+    right: 0;
+    bottom: auto;
+    left: 0;
+    width: auto;
+    height: 1px;
   }
   .sweep {
     position: fixed;
