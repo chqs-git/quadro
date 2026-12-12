@@ -1,12 +1,14 @@
 <script lang="ts">
   import { canPickFolder, openBrowserStorage, pickFolder, reconnectFolder, restoreHome, type Home } from '../storage/home.ts';
-  import { downloadShare, filesIn, Locked, refreshShare, unlockKey, type SharedCopy } from '../storage/share.ts';
+  import { downloadShare, filesIn, Locked, refreshShare, sharedEntry, unlockKey, type SharedCopy } from '../storage/share.ts';
   import { importFiles } from '../storage/transfer.ts';
   import BoardView from '../board/BoardView.svelte';
 
   let { id }: { id: string } = $props();
 
   const POLL_MS = 5_000;
+  // Opened again from the board list, the edit link is the one this browser kept.
+  const edit = $derived(new URLSearchParams(location.hash.slice(1)).get('edit') ?? sharedEntry(id)?.edit ?? null);
 
   let copy = $state.raw<SharedCopy | null>(null);
   let stopped = $state(false);
@@ -24,7 +26,7 @@
   };
 
   $effect(() => {
-    downloadShare(id).then((downloaded) => (copy = downloaded), failed);
+    downloadShare(id, undefined, edit).then((downloaded) => (copy = downloaded), failed);
   });
 
   async function open(password: string, salt: string): Promise<void> {
@@ -36,7 +38,7 @@
         salt,
         key,
       });
-      copy = await downloadShare(id, key);
+      copy = await downloadShare(id, key, edit);
       console.log('[share] password accepted');
       locked = null;
     } catch (reason) {
@@ -60,10 +62,10 @@
     unlocking = false;
   }
 
-  // A hidden tab sends nothing; a failed poll (offline) waits for the next one.
+  // A hidden tab sends nothing; a failed poll (offline) waits for the next one. An editor's session follows on its own.
   $effect(() => {
     const following = copy;
-    if (!following) return;
+    if (!following || following.edit) return;
 
     let busy = false;
     const poll = async (): Promise<void> => {
@@ -130,7 +132,7 @@
     </form>
   </main>
 {:else if copy && home}
-  <BoardView {home} boardId={copy.board} readOnly onclose={leave} onopenboard={() => undefined} oncopy={saveCopy} />
+  <BoardView {home} boardId={copy.board} readOnly={!copy.edit} onclose={leave} onopenboard={() => undefined} oncopy={saveCopy} />
   {#if stopped}
     <p class="stopped">The owner stopped sharing this board. This is its last version; you can still save a copy.</p>
   {/if}

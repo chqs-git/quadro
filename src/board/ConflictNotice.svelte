@@ -7,7 +7,7 @@
 
 {#if session.conflict}
   <div class="notice" role="alert" transition:fly={{ y: -8, duration: 200 }}>
-    <p>{session.id} changed on disk while you were editing it.</p>
+    <p>{session.id} changed elsewhere while you were editing it.</p>
     <button onclick={() => session.takeTheirs()}>Load theirs</button>
     <button onclick={() => session.keepMine()}>Keep mine</button>
   </div>

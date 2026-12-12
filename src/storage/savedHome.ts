@@ -9,6 +9,12 @@ export interface ShareKeys {
   id: string;
   token: string;
   locked?: boolean;
+  // The last rev this browser sent or took in: a newer one on the share is someone else's edit.
+  rev?: string;
+  // The local file's rev at that same moment.
+  boardRev?: string;
+  // The owner's edit link token, kept to show the link again.
+  edit?: string;
 }
 
 function openDatabase(): Promise<IDBDatabase> {
