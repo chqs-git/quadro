@@ -2,7 +2,7 @@
   import { crumbs, shownName } from '../start/spaces.ts';
   import { fly, scale } from 'svelte/transition';
   import Icon from './Icon.svelte';
-  import { isLocked, publishBoard, setSharePassword, sharedLink, stopSharing } from '../storage/share.ts';
+  import { allowEditing, isLocked, publishBoard, setSharePassword, sharedEditLink, sharedLink, stopEditing, stopSharing } from '../storage/share.ts';
   import type { BoardSession, SaveStatus } from './session.svelte.ts';
 
   interface Props {
@@ -56,13 +56,15 @@
   let link: string | null | undefined = $state();
   let sharing = $state(false);
   let shareError = $state('');
-  let copied = $state(false);
+  let editLink: string | null = $state(null);
+  let copied: string | null = $state(null);
   let locked = $state(false);
 
   $effect(() => {
-    if (session.readOnly) return;
+    if (session.readOnly || oncopy) return;
 
     sharedLink(root, session.id).then((found) => (link = found));
+    sharedEditLink(root, session.id).then((found) => (editLink = found));
     isLocked(root, session.id).then((found) => (locked = found));
   });
 
@@ -90,12 +92,10 @@
     void lock(new FormData(event.currentTarget).get('password') as string);
   }
 
-  async function copyLink(): Promise<void> {
-    if (!link) return;
-
-    await navigator.clipboard.writeText(link);
-    copied = true;
-    setTimeout(() => (copied = false), COPIED_MS);
+  async function copyLink(text: string): Promise<void> {
+    await navigator.clipboard.writeText(text);
+    copied = text;
+    setTimeout(() => copied === text && (copied = null), COPIED_MS);
   }
 </script>
 
@@ -120,12 +120,13 @@
       <span class="status {session.status}" title={session.error ?? STATUS_TEXT[session.status]}>
         <span class="dot"></span>{STATUS_TEXT[session.status]}
       </span>
+      {#if oncopy && session.pushError}<span class="status failed" title={session.pushError}>not sent</span>{/if}
     </span>
   {/if}
 </nav>
 
 <nav class="chip">
-  {#if !session.readOnly}
+  {#if !session.readOnly && !oncopy}
     <button class="chrome-icon-button opener" class:on={popup === 'share'} title="Share a link to this board" onclick={() => toggle('share')}><Icon name="share" /></button>
   {/if}
   {#if agents}
@@ -150,9 +151,22 @@
     {#if link}
       <input class="chrome-field mono" readonly value={link} onfocus={(event) => event.currentTarget.select()} />
       <span class="actions">
-        <button class="chrome-row" onclick={copyLink}>{copied ? 'Copied' : 'Copy'}</button>
-        <button class="chrome-row" disabled={sharing} onclick={() => share(async () => { await stopSharing(root, session.id); link = null; locked = false; })}>Stop sharing</button>
+        <button class="chrome-row" onclick={() => link && copyLink(link)}>{copied === link ? 'Copied' : 'Copy'}</button>
+        <button class="chrome-row" disabled={sharing} onclick={() => share(async () => { await stopSharing(root, session.id); link = null; editLink = null; locked = false; })}>Stop sharing</button>
       </span>
+      {#if editLink}
+        <p>Anyone with this link can edit, without the password:</p>
+        <input class="chrome-field mono" readonly value={editLink} onfocus={(event) => event.currentTarget.select()} />
+        <span class="actions">
+          <button class="chrome-row" onclick={() => editLink && copyLink(editLink)}>{copied === editLink ? 'Copied' : 'Copy'}</button>
+          <button class="chrome-row" disabled={sharing} onclick={() => share(async () => { await stopEditing(root, session.id); editLink = null; })}>Stop editing</button>
+        </span>
+      {:else}
+        <span class="actions">
+          <p class="grow">People with the link can only look.</p>
+          <button class="chrome-row" disabled={sharing} onclick={() => share(async () => void (editLink = await allowEditing(root, session.id)))}>Let them edit</button>
+        </span>
+      {/if}
       {#if locked}
         <span class="actions">
           <p class="grow">Viewers need the password.</p>

@@ -95,6 +95,30 @@ test('a locked share and its files open only with the key, and the owner can lif
   assert.equal((await call('GET', `/${id}`)).status, 200);
 });
 
+test('an edit link publishes and reads past the lock, but cannot lock, take down or survive being retired', async () => {
+  const { id, token } = await (await call('POST', '')).json();
+  const board = (text: string) => JSON.stringify({ board: 'notes', canvas: { nodes: [{ text }], edges: [] }, manifest: {} });
+  const { rev } = await (await call('PUT', `/${id}`, { token, body: board('one') })).json();
+  await call('PUT', `/${id}/lock`, { token, body: JSON.stringify({ salt: '3'.repeat(32), key: 'e'.repeat(64) }) });
+
+  assert.equal((await call('PUT', `/${id}/edit`)).status, 403);
+  const { edit } = await (await call('PUT', `/${id}/edit`, { token })).json();
+
+  assert.equal((await call('GET', `/${id}`, { token: edit })).status, 200);
+  assert.equal((await call('PUT', `/${id}`, { token: edit, body: board('stale'), headers: { 'if-match': '"old"' } })).status, 412);
+  const edited = await call('PUT', `/${id}`, { token: edit, body: board('two'), headers: { 'if-match': `"${rev}"` } });
+  assert.equal(edited.status, 200);
+  assert.equal((await call('PUT', `/${id}`, { token, body: board('three'), headers: { 'if-match': `"${rev}"` } })).status, 412);
+
+  assert.equal((await call('PUT', `/${id}/lock`, { token: edit, body: '{}' })).status, 403);
+  assert.equal((await call('PUT', `/${id}/edit`, { token: edit })).status, 403);
+  assert.equal((await call('DELETE', `/${id}`, { token: edit })).status, 403);
+
+  assert.equal((await call('DELETE', `/${id}/edit`, { token })).status, 204);
+  assert.equal((await call('PUT', `/${id}`, { token: edit, body: board('four') })).status, 403);
+  assert.equal((await call('GET', `/${id}`, { token: edit })).status, 401);
+});
+
 test('a board over 1 MB is refused before it is stored', async () => {
   const { id, token } = await (await call('POST', '')).json();
   const huge = JSON.stringify({ board: 'big', canvas: { nodes: [{ text: 'x'.repeat(1.1 * 1024 * 1024) }], edges: [] }, manifest: {} });
@@ -145,7 +169,7 @@ test('a viewer copy follows new revs, fetches only changed files, and learns whe
   for (const blob of [one, two]) await call('PUT', `/${id}/blob/${shaOf(blob)}`, { token, body: blob });
 
   const rev = await publish('first', { 'a.png': shaOf(one) });
-  const copy = { id, root: memoryFolder(), board: 'notes', rev, manifest: { 'a.png': shaOf(one) }, key: null };
+  const copy = { id, root: memoryFolder(), board: 'notes', rev, manifest: { 'a.png': shaOf(one) }, key: null, edit: null };
 
   assert.equal(await refreshShare(copy), true);
   assert.deepEqual(fetched, [`GET /api/share/${id}`]);
@@ -184,5 +208,5 @@ test('a viewer keeps the key that opened a locked share, and forgets it once the
 
   await lock('d'.repeat(64));
   await assert.rejects(downloadShare(id), Locked);
-  assert.equal(kept.size, 0);
+  assert.equal(kept.has(`quadro:share-key:${id}`), false);
 });

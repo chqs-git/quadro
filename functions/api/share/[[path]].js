@@ -1,4 +1,5 @@
 // Shares live in the `SHARES` R2 bucket: `shares/<id>.json` per share, `blobs/<sha256>` once per file content.
+// An edit link carries a second token that may publish but not lock, take down or hand out edit links.
 // A locked share's viewer sends the PBKDF2 key their browser derived from the password, never the password.
 // A rate-limit rule on `POST /api/share` lives in the Cloudflare dashboard, not here.
 const MB = 1024 * 1024;
@@ -27,10 +28,18 @@ async function readShare(env, id) {
   return object ? object.json() : null;
 }
 
-async function isOwner(request, share) {
+const bearerHash = async (request) => {
   const token = (request.headers.get('authorization') || '').replace(/^Bearer /, '');
 
-  return token.length > 0 && (await sha256(new TextEncoder().encode(token))) === share.tokenHash;
+  return token.length > 0 ? sha256(new TextEncoder().encode(token)) : null;
+};
+
+const isOwner = async (request, share) => (await bearerHash(request)) === share.tokenHash;
+
+async function canWrite(request, share) {
+  const hash = await bearerHash(request);
+
+  return hash !== null && (hash === share.tokenHash || hash === share.editHash);
 }
 
 async function isUnlocked(request, share) {
@@ -95,6 +104,10 @@ async function publish(request, env, id, share) {
   }
   if (total > SHARE_MAX) return fail(413, 'the share is over 50 MB');
 
+  // A writer who has not seen the latest rev would overwrite someone else's edit.
+  const base = request.headers.get('if-match');
+  if (base && base !== `"${share.rev}"`) return fail(412, 'someone else edited the board meanwhile');
+
   const rev = await sha256(new TextEncoder().encode(JSON.stringify({ board, canvas, manifest })));
   console.log('[share] publish', { id, rev, lockSalt: share.lock?.salt ?? null });
   await env.SHARES.put(shareKey(id), JSON.stringify({ ...share, rev, board, canvas, manifest }));
@@ -129,6 +142,21 @@ async function setLock(request, env, id, share) {
   return new Response(null, { status: 204 });
 }
 
+// PUT hands out a new edit link, retiring the old one; DELETE retires it.
+async function setEdit(method, env, id, share) {
+  const { editHash: _, ...withoutEdit } = share;
+  if (method === 'DELETE') {
+    await env.SHARES.put(shareKey(id), JSON.stringify(withoutEdit));
+
+    return new Response(null, { status: 204 });
+  }
+
+  const edit = `${randomHex()}${randomHex()}`;
+  await env.SHARES.put(shareKey(id), JSON.stringify({ ...withoutEdit, editHash: await sha256(new TextEncoder().encode(edit)) }));
+
+  return json({ edit });
+}
+
 async function putBlob(request, env, sha) {
   const bytes = await bodyUpTo(request, BLOB_MAX);
   if (!bytes) return fail(413, 'the file is over 10 MB');
@@ -139,12 +167,12 @@ async function putBlob(request, env, sha) {
   return new Response(null, { status: 204 });
 }
 
-// The owner asks about any blob, to skip uploading what is stored; anyone else sees only what the share lists.
+// A writer asks about any blob, to skip uploading what is stored; anyone else sees only what the share lists.
 async function getBlob(request, env, share, sha) {
   const listed = Object.values(share.manifest || {}).includes(sha);
-  const owner = await isOwner(request, share);
-  if (!listed && !owner) return fail(404, 'no such file');
-  if (!owner && !(await isUnlocked(request, share))) return locked(share);
+  const writer = await canWrite(request, share);
+  if (!listed && !writer) return fail(404, 'no such file');
+  if (!writer && !(await isUnlocked(request, share))) return locked(share);
 
   const object = request.method === 'HEAD' ? await env.SHARES.head(blobKey(sha)) : await env.SHARES.get(blobKey(sha));
   if (!object) return fail(404, 'no such file');
@@ -159,7 +187,7 @@ async function getBlob(request, env, share, sha) {
 
 async function getShare(request, share) {
   if (!share.rev) return fail(404, 'nothing published yet');
-  if (!(await isUnlocked(request, share))) return locked(share);
+  if (!(await canWrite(request, share)) && !(await isUnlocked(request, share))) return locked(share);
 
   const etag = `"${share.rev}"`;
   if (request.headers.get('if-none-match') === etag) return new Response(null, { status: 304, headers: { etag } });
@@ -174,7 +202,7 @@ export async function onRequest({ request, env, params }) {
   const method = request.method;
 
   if (id === undefined) return method === 'POST' ? create(env) : fail(405, 'POST to create a share');
-  const route = part === undefined || (part === 'blob' && SHA.test(sha || '')) || (part === 'lock' && sha === undefined);
+  const route = part === undefined || (part === 'blob' && SHA.test(sha || '')) || ((part === 'lock' || part === 'edit') && sha === undefined);
   if (!ID.test(id) || rest.length > 0 || !route) {
     return fail(404, 'no such share');
   }
@@ -185,7 +213,7 @@ export async function onRequest({ request, env, params }) {
   if (part === 'blob') {
     if (method === 'GET' || method === 'HEAD') return getBlob(request, env, share, sha);
     if (method !== 'PUT') return fail(405, 'GET or PUT');
-    if (!(await isOwner(request, share))) return fail(403, 'not the owner');
+    if (!(await canWrite(request, share))) return fail(403, 'not allowed to edit');
 
     return putBlob(request, env, sha);
   }
@@ -197,15 +225,19 @@ export async function onRequest({ request, env, params }) {
     return setLock(request, env, id, share);
   }
 
-  if (method === 'GET') return getShare(request, share);
-  if (method !== 'PUT' && method !== 'DELETE') return fail(405, 'GET, PUT or DELETE');
-  if (!(await isOwner(request, share))) return fail(403, 'not the owner');
+  if (part === 'edit') {
+    if (method !== 'PUT' && method !== 'DELETE') return fail(405, 'PUT or DELETE');
+    if (!(await isOwner(request, share))) return fail(403, 'not the owner');
 
-  if (method === 'DELETE') {
-    await env.SHARES.delete(shareKey(id));
-
-    return new Response(null, { status: 204 });
+    return setEdit(method, env, id, share);
   }
 
-  return publish(request, env, id, share);
+  if (method === 'GET') return getShare(request, share);
+  if (method !== 'PUT' && method !== 'DELETE') return fail(405, 'GET, PUT or DELETE');
+  if (method === 'PUT') return (await canWrite(request, share)) ? publish(request, env, id, share) : fail(403, 'not allowed to edit');
+  if (!(await isOwner(request, share))) return fail(403, 'not the owner');
+
+  await env.SHARES.delete(shareKey(id));
+
+  return new Response(null, { status: 204 });
 }

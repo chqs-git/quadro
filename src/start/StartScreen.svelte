@@ -5,7 +5,8 @@
   import BoardTile from './BoardTile.svelte';
   import ContextMenu, { type MenuItem } from '../board/ContextMenu.svelte';
   import { exportBoard, importFiles } from '../storage/transfer.ts';
-  import { moveShare } from '../storage/share.ts';
+  import { forgetShared, moveShare, sharedCanvas, sharedWithMe, type SharedEntry } from '../storage/share.ts';
+  import type { Canvas } from '../canvas/types.ts';
 
   interface Props {
     home: Home;
@@ -22,6 +23,21 @@
   let message = $state('');
   let loading = $state(true);
   let importing = $state(false);
+  let shared: { entry: SharedEntry; canvas?: Canvas }[] = $state([]);
+
+  const refreshShared = async (): Promise<void> => {
+    shared = await Promise.all(sharedWithMe().map(async (entry) => ({ entry, canvas: await sharedCanvas(entry) })));
+  };
+
+  $effect(() => void refreshShared());
+
+  const openShared = ({ id, edit }: SharedEntry): void => void (location.href = `${location.pathname}?share=${id}${edit ? `#edit=${edit}` : ''}`);
+
+  function sharedMenu(event: MouseEvent, entry: SharedEntry): void {
+    event.preventDefault();
+
+    menu = { x: event.clientX, y: event.clientY, items: [{ label: 'remove', run: () => void run(async () => { await forgetShared(entry); await refreshShared(); }) }] };
+  }
 
   async function refresh(): Promise<void> {
     const listed = await listBoardsWithParents(home.root);
@@ -121,6 +137,17 @@
     {#if !loading}<BoardTile label="New board" onopen={create} />{/if}
   </div>
 
+  {#if shared.length > 0}
+    <section class="shared">
+      <h2>Shared with you</h2>
+      <div class="grid">
+        {#each shared as { entry, canvas } (entry.id)}
+          <BoardTile label={entry.edit ? entry.board : `${entry.board} (view)`} {canvas} onopen={() => openShared(entry)} onmenu={(event) => sharedMenu(event, entry)} />
+        {/each}
+      </div>
+    </section>
+  {/if}
+
   {#if home.kind === 'browser'}
     <label class="import">
       {#if importing}<span class="spinner"></span> Importing…{:else}Import .canvas, images, fonts{/if}
@@ -152,6 +179,16 @@
   h1 {
     margin: 0;
     font-size: var(--text-l);
+  }
+  .shared {
+    display: flex;
+    flex-direction: column;
+    gap: var(--space-3);
+  }
+  h2 {
+    margin: 0;
+    color: var(--muted);
+    font-size: inherit;
   }
   .switch {
     margin-left: auto;

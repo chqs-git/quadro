@@ -1,13 +1,14 @@
 import type { Canvas } from '../canvas/types.ts';
 import { readBoard, saveBoard, type StoredBoard } from '../storage/boards.ts';
 import { announceWrite, watchBoard } from '../storage/watch.ts';
-import { pushBoard } from '../storage/share.ts';
+import { hasUnsent, pullBoard, pushBoard } from '../storage/share.ts';
 import { UndoHistory } from './history.ts';
 
 export type SaveStatus = 'saved' | 'pending' | 'saving' | 'conflict' | 'failed';
 
 const SAVE_DELAY_MS = 500;
 const PUSH_DELAY_MS = 3000;
+const PULL_MS = 5000;
 
 export class BoardSession {
   canvas: Canvas = $state.raw({ nodes: [], edges: [] });
@@ -29,8 +30,11 @@ export class BoardSession {
   // Not `status`: an edit during a save sets that back to 'pending' while the write is still in flight.
   private saving: Promise<void> | null = null;
   private pushTimer: ReturnType<typeof setTimeout> | undefined;
-  // Chained, so an older snapshot never lands after a newer one.
+  // Pulls ride the same chain, so a pull never lands while our own snapshot is on its way.
   private pushing: Promise<void> = Promise.resolve();
+  // Saved here but not yet on the share: someone else's edit arriving now is a conflict.
+  private unpushed = false;
+  private pullTimer: ReturnType<typeof setInterval> | undefined;
   private readonly retryPush = (): void => {
     if (this.pushError) this.pushSoon();
   };
@@ -44,6 +48,11 @@ export class BoardSession {
 
     this.stopWatching = root ? watchBoard(root, id, () => void this.checkOutside()) : () => undefined;
     if (!readOnly) addEventListener('online', this.retryPush);
+    if (root && !readOnly) {
+      this.pullTimer = setInterval(() => document.visibilityState === 'visible' && this.pull(), PULL_MS);
+      // Sent before anything is pulled, so someone else's newer version meets them as a conflict, not an overwrite.
+      this.pushing = hasUnsent(root, id).then((unsent) => void (unsent && this.sendNow()), () => undefined);
+    }
   }
 
   // Applies sharing a `coalesce` key in a row are one undo step: a drag, not every frame of it.
@@ -92,6 +101,7 @@ export class BoardSession {
   dispose(): void {
     this.stopWatching();
     if (!this.readOnly) removeEventListener('online', this.retryPush);
+    clearInterval(this.pullTimer);
     if (this.pushTimer !== undefined) this.push();
 
     if (this.status === 'pending') void this.save();
@@ -130,6 +140,7 @@ export class BoardSession {
   private pushSoon(): void {
     if (this.readOnly) return;
 
+    this.unpushed = true;
     clearTimeout(this.pushTimer);
     this.pushTimer = setTimeout(() => this.push(), PUSH_DELAY_MS);
   }
@@ -142,9 +153,37 @@ export class BoardSession {
     this.pushing = this.pushing
       .then(() => pushBoard(root, this.id))
       .then(
-        () => void (this.pushError = ''),
+        (accepted) => {
+          this.pushError = '';
+          if (!accepted) return this.takeIn().catch(() => undefined);
+
+          this.unpushed = this.pushTimer !== undefined;
+        },
         (error: Error) => void (this.pushError = error.message),
       );
+  }
+
+  private sendNow(): void {
+    this.unpushed = true;
+    this.push();
+  }
+
+  private pull(): void {
+    this.pushing = this.pushing.then(() => this.takeIn()).catch(() => undefined);
+  }
+
+  // Someone else's edit lands on disk; over edits of ours the share has not seen, it is a conflict.
+  private async takeIn(): Promise<void> {
+    if (!this.root || this.conflict || this.saving) return;
+
+    const theirs = await pullBoard(this.root, this.id);
+    if (!theirs) return;
+
+    announceWrite(this.id);
+    if (this.status === 'saved' && !this.unpushed) return this.adopt(theirs);
+
+    this.conflict = theirs;
+    this.status = 'conflict';
   }
 
   private async write(): Promise<void> {
