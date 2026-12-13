@@ -1,11 +1,11 @@
 <script lang="ts">
   import type { Home } from '../storage/home.ts';
-  import { createBoard, listBoardsWithParents, renameBoard, type ListedBoard } from '../storage/boards.ts';
+  import { createBoard, deleteBoard, listBoardsWithParents, renameBoard, type ListedBoard } from '../storage/boards.ts';
   import { boardTree } from './boardTree.ts';
   import BoardTile from './BoardTile.svelte';
   import ContextMenu, { type MenuItem } from '../board/ContextMenu.svelte';
   import { exportBoard, importFiles } from '../storage/transfer.ts';
-  import { forgetShared, moveShare, sharedCanvas, sharedWithMe, type SharedEntry } from '../storage/share.ts';
+  import { forgetShared, moveShare, sharedCanvas, sharedWithMe, stopSharing, type SharedEntry } from '../storage/share.ts';
   import type { Canvas } from '../canvas/types.ts';
 
   interface Props {
@@ -76,11 +76,21 @@
     });
   }
 
+  function remove(id: string): void {
+    if (!confirm(`Delete ${id} and the boards inside it? This cannot be undone.`)) return;
+
+    void run(async () => {
+      for (const board of await deleteBoard(home.root, id)) await stopSharing(home.root, board);
+      await refresh();
+    });
+  }
+
   function tileMenu(event: MouseEvent, id: string): void {
     event.preventDefault();
 
     const items: MenuItem[] = [{ label: 'rename', run: () => (renaming = id) }];
     if (home.kind === 'browser') items.push({ label: 'export', run: () => void run(() => exportBoard(home.root, id)) });
+    items.push({ label: 'delete', run: () => remove(id) });
 
     menu = { x: event.clientX, y: event.clientY, items };
   }

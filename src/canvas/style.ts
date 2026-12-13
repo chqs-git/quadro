@@ -2,8 +2,10 @@ const STROKE_SCALES = [0.5, 1, 2] as const;
 const FONT_ROLES = ['primary', 'secondary', 'tertiary'] as const;
 const DASH_PATTERNS: Record<string, string> = { dashed: '8 6', dotted: '2 4' };
 const ALIGNS = ['left', 'center', 'right'] as const;
+const VERTICAL_ALIGNS = ['start', 'center', 'bottom'] as const;
 
 export type TextAlign = (typeof ALIGNS)[number];
+export type VerticalAlign = (typeof VERTICAL_ALIGNS)[number];
 
 type Styled = Record<string, unknown>;
 
@@ -27,6 +29,9 @@ export function fontRole(item: Styled): number {
 export const textAlign = (item: Styled): TextAlign =>
   ALIGNS.includes(item.textAlign as TextAlign) ? (item.textAlign as TextAlign) : 'left';
 
+export const verticalAlign = (item: Styled): VerticalAlign =>
+  VERTICAL_ALIGNS.includes(item.verticalAlign as VerticalAlign) ? (item.verticalAlign as VerticalAlign) : 'start';
+
 const namedColor = (item: Styled, key: string): string | undefined =>
   typeof item[key] === 'string' && item[key] !== '' ? (item[key] as string) : undefined;
 
@@ -37,7 +42,7 @@ export const textColor = (item: Styled): string | undefined => namedColor(item, 
 export const STROKE_WEIGHTS = [1, 2, 3] as const;
 export const MID_STROKE = 2;
 export const DASHES = ['solid', 'dashed', 'dotted'] as const;
-export { ALIGNS, FONT_ROLES };
+export { ALIGNS, VERTICAL_ALIGNS, FONT_ROLES };
 
 export function strokeWeight(item: Styled): number {
   const weight = item.strokeWidth;
@@ -56,6 +61,19 @@ export function withKey<T extends Styled>(item: T, key: string, value: unknown, 
 
 export const hexKey = (key: string): string => `${key}Hex`;
 
+// Beside the colour rather than in it: the spec's hex has no alpha, and a theme position has none either.
+export const opacityKey = (key: string): string => `${key}Opacity`;
+
+export const FULL_OPACITY = 100;
+
+export function opacityOf(item: Styled, key: string): number {
+  const opacity = item[opacityKey(key)];
+
+  return typeof opacity === 'number' && opacity >= 0 && opacity <= FULL_OPACITY ? opacity : FULL_OPACITY;
+}
+
+export const withOpacity = <T extends Styled>(item: T, key: string, opacity: number): T => withKey(item, opacityKey(key), opacity, FULL_OPACITY);
+
 // A position follows the theme; the hex beside it is kept for a theme that lacks the position.
 export function withPaint<T extends Styled>(item: T, key: string, value: string | undefined, colors: readonly string[]): T {
   const hex = value !== undefined && /^\d+$/.test(value) ? colors[Number(value)] : undefined;
@@ -69,4 +87,5 @@ export const withOutlineColor = <T extends Styled>(item: T, color: string | unde
 export const withTextColor = <T extends Styled>(item: T, color: string | undefined): T => withKey(item, 'textColor', color, undefined);
 export const withFontRole = <T extends Styled>(item: T, role: number): T => withKey(item, 'font', FONT_ROLES[role], FONT_ROLES[0]);
 export const withAlign = <T extends Styled>(item: T, align: TextAlign): T => withKey(item, 'textAlign', align, 'left');
+export const withVerticalAlign = <T extends Styled>(item: T, align: VerticalAlign): T => withKey(item, 'verticalAlign', align, 'start');
 export const withDash = <T extends Styled>(item: T, line: string): T => withKey(item, 'lineStyle', line, 'solid');

@@ -18,12 +18,13 @@
     withFont,
     withoutFont,
   } from '../canvas/palette.ts';
-  import { fly } from 'svelte/transition';
+  import { fly, scale } from 'svelte/transition';
   import Icon from './Icon.svelte';
   import { FONT_ROLES } from '../canvas/style.ts';
   import type { BoardSession } from './session.svelte.ts';
   import { fontStack } from './theme.ts';
   import NamePrompt from './NamePrompt.svelte';
+  import ColorPicker from './ColorPicker.svelte';
 
   let { session }: { session: BoardSession } = $props();
 
@@ -33,6 +34,27 @@
   const unsaved = $derived(dirty(panel));
 
   let targeting: number | null = $state(null);
+  const POPUP_GAP = 8;
+  const POPUP_HEIGHT = 260;
+
+  // Beside the panel, level with the swatch, so the panel itself never moves.
+  let picking: { slot: number; top: number; right: number } | null = $state(null);
+
+  function pick(slot: number, event: MouseEvent & { currentTarget: HTMLElement }): void {
+    session.settle();
+    if (picking?.slot === slot) return void (picking = null);
+
+    const swatch = event.currentTarget.getBoundingClientRect();
+    const panelLeft = event.currentTarget.closest('.theme')?.getBoundingClientRect().left ?? swatch.left;
+    picking = { slot, top: Math.max(POPUP_GAP, Math.min(swatch.top, innerHeight - POPUP_HEIGHT - POPUP_GAP)), right: innerWidth - panelLeft + POPUP_GAP };
+  }
+
+  function closeOnPressAway(event: PointerEvent): void {
+    if (picking && !(event.target instanceof Element && event.target.closest('.color-popup, .swatch'))) {
+      picking = null;
+      session.settle();
+    }
+  }
   let naming: string | null = $state(null);
 
   const write = (theme: Theme, coalesce: string | null = null): void => {
@@ -73,7 +95,17 @@
   }
 </script>
 
-<svelte:window onkeydown={saveKey} />
+<svelte:window onkeydown={(event) => (saveKey(event), event.key === 'Escape' && (picking = null))} onpointerdowncapture={closeOnPressAway} />
+
+{#if picking && picking.slot < live.colors.length}
+  {@const slot = picking.slot}
+  <div class="chrome-menu color-popup" style:top="{picking.top}px" style:right="{picking.right}px" transition:scale={{ start: 0.94, duration: 140 }}>
+    <span class="popup-role">{roleName(slot)}</span>
+    {#key slot}
+      <ColorPicker value={live.colors[slot]} onpick={(hex) => write(withColor(live, slot, hex), `color:${slot}`)} />
+    {/key}
+  </div>
+{/if}
 
 <aside class="chrome-panel theme" aria-label="Theme" transition:fly={{ x: 8, duration: 150 }}>
   <div class="group">
@@ -88,14 +120,7 @@
   <div class="chrome-list colors">
     {#each live.colors as color, slot (slot)}
       <div class="color">
-        <input
-          class="swatch"
-          type="color"
-          value={color}
-          title="Pick {roleName(slot)}"
-          oninput={(event) => write(withColor(live, slot, event.currentTarget.value), `color:${slot}`)}
-          onchange={() => session.settle()}
-        />
+        <button class="swatch" class:on={picking?.slot === slot} style:--swatch={color} title="Pick {roleName(slot)}" aria-label="Pick {roleName(slot)}" onclick={(event) => pick(slot, event)}></button>
         <span class="role">{roleName(slot)}</span>
         <input class="chrome-field hex mono" value={color} oninput={(event) => typedHex(slot, event)} onblur={() => session.settle()} />
       </div>
@@ -161,6 +186,7 @@
   }
   .colors {
     max-height: 190px;
+    padding-inline: 3px;
   }
   .color,
   .candidate,
@@ -174,21 +200,48 @@
     flex: 1;
     justify-content: center;
   }
+  /* The checks show through a translucent colour. */
   .swatch {
     flex-shrink: 0;
     width: 1.5em;
     height: 1.5em;
     padding: 0;
     border: none;
-    background: none;
-    cursor: pointer;
-  }
-  .swatch::-webkit-color-swatch-wrapper {
-    padding: 0;
-  }
-  .swatch::-webkit-color-swatch {
-    border: none;
     border-radius: var(--radius-s);
+    background:
+      linear-gradient(var(--swatch), var(--swatch)),
+      repeating-conic-gradient(#999 0 25%, #ddd 0 50%) 0 0 / 8px 8px;
+  }
+  .swatch {
+    cursor: pointer;
+    box-shadow: inset 0 0 0 0 var(--accent);
+    transition:
+      transform var(--fast) var(--ease),
+      box-shadow var(--fast) var(--ease);
+  }
+  .swatch:hover {
+    transform: scale(1.12);
+  }
+  .swatch:active {
+    transform: scale(0.94);
+  }
+  /* Inside the swatch: the scrolling list would clip anything drawn outside it. */
+  .swatch.on {
+    box-shadow:
+      inset 0 0 0 2px var(--accent),
+      inset 0 0 0 3px var(--surface);
+  }
+  .color-popup {
+    position: fixed;
+    z-index: 30;
+    width: 15em;
+    padding: var(--space-1);
+    transform-origin: top right;
+  }
+  .popup-role {
+    padding: var(--space-1) var(--space-2) 0;
+    color: var(--muted);
+    font-size: var(--text-s);
   }
   .role {
     flex-grow: 1;

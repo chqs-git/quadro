@@ -6,20 +6,26 @@
 </script>
 
 <script lang="ts">
-  import { fly, scale, slide } from 'svelte/transition';
+  import { fade, fly, scale, slide } from 'svelte/transition';
   import { PRIMARY, SECONDARY, TEXT, paint } from '../canvas/paint.ts';
-  import { roleName } from '../canvas/palette.ts';
+  import { alphaOf, rgbOf, roleName, withAlpha } from '../canvas/palette.ts';
+  import ColorPicker from './ColorPicker.svelte';
   import {
     ALIGNS,
     DASHES,
+    VERTICAL_ALIGNS,
     FONT_ROLES,
     STROKE_WEIGHTS,
     dash,
     fontRole,
     strokeWeight,
     textAlign,
+    verticalAlign,
     hexKey,
+    opacityOf,
     withAlign,
+    withOpacity,
+    withVerticalAlign,
     withDash,
     withFontRole,
     withPaint,
@@ -49,6 +55,7 @@
     names: string | undefined;
     hex: unknown;
     fallback: number;
+    opacity: number;
   }
 
   const DEPTHS: { depth: Depth; icon: IconName; title: string }[] = [
@@ -63,6 +70,8 @@
   const STROKE_SCALES = [0.5, 1, 2];
 
   let opened = $state<Row | null>(null);
+  let custom = $state(false);
+  const FULL = 100;
   let writing = $state(false);
   let saved = $state(savedShapes());
 
@@ -74,7 +83,7 @@
   const paintAt = (key: string, fallback: number): Paint => {
     const names = item[key];
 
-    return { key, names: typeof names === 'string' && names !== '' ? names : undefined, hex: item[hexKey(key)], fallback };
+    return { key, names: typeof names === 'string' && names !== '' ? names : undefined, hex: item[hexKey(key)], fallback, opacity: opacityOf(item, key) };
   };
   const paints = $derived<Record<ColorRow, Paint | null>>(
     target.kind === 'node'
@@ -94,13 +103,23 @@
     if (opened && !(event.target instanceof Element && event.target.closest('.anchor'))) opened = null;
   }
 
-  function edit(change: Change): void {
-    session.apply((canvas: Canvas) => (target.kind === 'node' ? updateNode(canvas, id, change) : updateEdge(canvas, id, change)));
+  $effect(() => {
+    if (opened === null) session.settle();
+  });
+
+  function edit(change: Change, coalesce: string | null = null): void {
+    session.apply((canvas: Canvas) => (target.kind === 'node' ? updateNode(canvas, id, change) : updateEdge(canvas, id, change)), coalesce);
   }
 
+  // A theme position brings its own alpha, so picking one drops a custom colour's.
   function setColor(paintOf: Paint, value: string | undefined): void {
     opened = null;
-    edit((item) => withPaint(item, paintOf.key, value, theme.colors));
+    edit((item) => withOpacity(withPaint(item, paintOf.key, value, theme.colors), paintOf.key, FULL));
+  }
+
+  // The spec's hex has no alpha, so it is kept beside the colour.
+  function pickCustom(paintOf: Paint, hex: string): void {
+    edit((item) => withOpacity(withPaint(item, paintOf.key, rgbOf(hex), theme.colors), paintOf.key, alphaOf(hex)), `color:${id}:${paintOf.key}`);
   }
 
   const nameOf = (paintOf: Paint): string =>
@@ -110,10 +129,11 @@
     paintOf.names === undefined ? slot === paintOf.fallback : paintOf.names === String(slot);
 
   const hexOf = (paintOf: Paint): string =>
-    paintOf.names && HEX.test(paintOf.names) ? paintOf.names : (theme.colors[Number(paintOf.names ?? paintOf.fallback)] ?? '#000000');
+    paintOf.names && HEX.test(paintOf.names) ? paintOf.names : (theme.colors[Number(paintOf.names ?? paintOf.fallback)] ?? '#000000').slice(0, 7);
 
   const toggle = (row: Row): void => {
     opened = opened === row ? null : row;
+    custom = false;
   };
 
   function openWriter(): void {
@@ -155,22 +175,27 @@
     <span class="label">{row}</span>
     <div class="anchor">
       <button class="chrome-row chip" class:on={shownRow === row} onclick={() => toggle(row)}>
-        <span class="chrome-dot" style:background={paint(paintOf.names, paintOf.fallback, slotCount, paintOf.hex)}></span>
+        <span class="chrome-dot" style:background={paint(paintOf.names, paintOf.fallback, slotCount, paintOf.hex, paintOf.opacity)}></span>
         {nameOf(paintOf)}
       </button>
       {#if shownRow === row}
-        <div class="chrome-menu dropdown" role="listbox" transition:scale={{ start: 0.96, duration: 120 }}>
-          <label class="chrome-row">
+        <div class="chrome-menu dropdown" class:custom role="listbox" transition:scale={{ start: 0.96, duration: 120 }}>
+          {#if custom}
+            <div in:fade={{ duration: 140 }}>
+              {#key id}<ColorPicker value={withAlpha(hexOf(paintOf), paintOf.opacity)} onpick={(hex) => pickCustom(paintOf, hex)} />{/key}
+            </div>
+          {:else}
+          <button class="chrome-row" onclick={() => (custom = true)}>
             <Icon name="plus" />
             new
-            <input class="picker" type="color" value={hexOf(paintOf)} onchange={(event) => setColor(paintOf, event.currentTarget.value)} />
-          </label>
+          </button>
           {#each theme.colors as color, slot (slot)}
             <button class="chrome-row" class:on={isPicked(paintOf, slot)} onclick={() => setColor(paintOf, slot === paintOf.fallback ? undefined : String(slot))}>
               <span class="chrome-dot" style:background={color}></span>
               {roleName(slot)}
             </button>
           {/each}
+          {/if}
         </div>
       {/if}
     </div>
@@ -220,6 +245,15 @@
           <button class="chrome-row" class:on={textAlign(node) === align} onclick={() => edit((item) => withAlign(item, align))}>{align}</button>
         {/each}
       </div>
+
+      {#if node.type === 'text'}
+        <span class="label">height</span>
+        <div class="segments">
+          {#each VERTICAL_ALIGNS as align (align)}
+            <button class="chrome-row" class:on={verticalAlign(node) === align} onclick={() => edit((item) => withVerticalAlign(item, align))}>{align}</button>
+          {/each}
+        </div>
+      {/if}
 
       <span class="label">depth</span>
       <div class="segments">
@@ -364,12 +398,8 @@
     overflow-y: auto;
     transform-origin: top;
   }
-  /* Kept in the layout, not hidden: a hidden colour input will not open its picker everywhere. */
-  .picker {
-    position: absolute;
-    width: 0;
-    height: 0;
-    opacity: 0;
+  .dropdown.custom {
+    max-height: none;
   }
   .chip {
     overflow: hidden;

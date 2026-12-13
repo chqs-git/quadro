@@ -133,6 +133,10 @@ function memoryFolder(): FileSystemDirectoryHandle {
 
   return {
     removeEntry: async (name: string) => void (folders.delete(name) || files.delete(name)),
+    entries: async function* () {
+      yield* folders;
+      for (const [name] of files) yield [name, { kind: 'file' }];
+    },
     getDirectoryHandle: async (name: string, options?: { create?: boolean }) => {
       if (!folders.has(name) && options?.create) folders.set(name, memoryFolder());
       return folders.get(name) ?? Promise.reject(missing());
@@ -209,4 +213,18 @@ test('a viewer keeps the key that opened a locked share, and forgets it once the
   await lock('d'.repeat(64));
   await assert.rejects(downloadShare(id), Locked);
   assert.equal(kept.has(`quadro:share-key:${id}`), false);
+});
+
+test('deleting a board takes the boards inside it and leaves its neighbours', async () => {
+  loadCoreSync(readFileSync('core-wasm/pkg/core_wasm_bg.wasm'));
+  const { createBoard, createInnerBoard, deleteBoard, listBoards } = await import('../src/storage/boards.ts');
+  const root = memoryFolder();
+
+  const parent = await createBoard(root);
+  const neighbour = await createBoard(root);
+  const child = await createInnerBoard(root, parent, 'child');
+  const grandchild = await createInnerBoard(root, child, 'deeper');
+
+  assert.deepEqual((await deleteBoard(root, parent)).sort(), [child, grandchild, parent].sort());
+  assert.deepEqual(await listBoards(root), [neighbour]);
 });

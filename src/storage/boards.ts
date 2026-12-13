@@ -124,6 +124,20 @@ export async function renameBoard(root: FileSystemDirectoryHandle, from: string,
   }
 }
 
+// The boards made inside it go too, rather than surfacing as orphans at the top level.
+export async function deleteBoard(root: FileSystemDirectoryHandle, id: string): Promise<string[]> {
+  const listed = await listBoardsWithParents(root);
+  const doomed = [id];
+
+  for (let at = 0; at < doomed.length; at++) {
+    for (const board of listed) if (board.parent === doomed[at] && !doomed.includes(board.id)) doomed.push(board.id);
+  }
+
+  for (const board of doomed) await removeFile(root, boardFile(board));
+
+  return doomed;
+}
+
 // Root first, ending at `id`; a cycle is the board alone.
 export async function boardPath(root: FileSystemDirectoryHandle, id: string): Promise<string[]> {
   const path = [id];

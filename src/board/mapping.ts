@@ -2,7 +2,7 @@ import { MarkerType, type Edge, type InternalNode, type Node } from '@xyflow/sve
 import type { Canvas, CanvasEdge, CanvasNode, NodeType, Rect } from '../canvas/types.ts';
 import { enclosingGroups, depthOf, stackOrder } from '../canvas/groups.ts';
 import { paint, TEXT } from '../canvas/paint.ts';
-import { strokeScale, dashPattern } from '../canvas/style.ts';
+import { strokeScale, dashPattern, opacityOf } from '../canvas/style.ts';
 
 export interface NodeData extends Record<string, unknown> {
   node: CanvasNode;
@@ -50,7 +50,7 @@ export function toFlowEdges(canvas: Canvas, slotCount: number, previous: readonl
   const selected = selectedIds(previous);
 
   return canvas.edges.map((edge) => {
-    const color = paint(edge.color, TEXT, slotCount, edge.colorHex);
+    const color = paint(edge.color, TEXT, slotCount, edge.colorHex, opacityOf(edge, 'color'));
     const marker = { type: MarkerType.ArrowClosed, color };
     const dash = dashPattern(edge);
 
