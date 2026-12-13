@@ -1,12 +1,13 @@
 import { autocompletion, closeBrackets, closeBracketsKeymap, completionKeymap, snippetCompletion, type Completion, type CompletionContext } from '@codemirror/autocomplete';
 import { defaultKeymap, history, historyKeymap, indentWithTab } from '@codemirror/commands';
 import { javascript, javascriptLanguage } from '@codemirror/lang-javascript';
-import { bracketMatching, HighlightStyle, indentOnInput, syntaxHighlighting, syntaxTree } from '@codemirror/language';
-import { lintGutter, lintKeymap, setDiagnostics, type Diagnostic } from '@codemirror/lint';
+import { bracketMatching, HighlightStyle, indentOnInput, StreamLanguage, syntaxHighlighting, syntaxTree } from '@codemirror/language';
+import { linter, lintGutter, lintKeymap, setDiagnostics, type Diagnostic } from '@codemirror/lint';
 import { highlightSelectionMatches } from '@codemirror/search';
 import { Annotation, EditorState } from '@codemirror/state';
 import { drawSelection, EditorView, highlightActiveLine, keymap, lineNumbers } from '@codemirror/view';
 import { tags } from '@lezer/highlight';
+import { pathProblem } from '../canvas/shapes.ts';
 
 export interface NodeChoice {
   id: string;
@@ -106,6 +107,7 @@ const highlight = HighlightStyle.define([
   { tag: tags.comment, color: 'var(--muted)' },
   { tag: tags.function(tags.variableName), color: 'var(--accent)' },
   { tag: tags.propertyName, color: 'var(--slot-1, var(--fg))' },
+  { tag: tags.tagName, color: 'var(--slot-6, var(--accent))' },
 ]);
 
 export function createScriptEditor(parent: HTMLElement, { doc, onchange, nodes }: EditorOptions): ScriptEditor {
@@ -166,4 +168,54 @@ export function createScriptEditor(parent: HTMLElement, { doc, onchange, nodes }
     focus: () => view.focus(),
     destroy: () => view.destroy(),
   };
+}
+
+export interface PathEditor {
+  focus(): void;
+  destroy(): void;
+}
+
+// Commands as keywords and numbers as numbers, and pasted markup as tags and attributes.
+const pathLanguage = StreamLanguage.define({
+  token(stream) {
+    if (stream.eatSpace()) return null;
+    if (stream.match(/^<\/?[\w:-]+/) || stream.match(/^\/?>/)) return 'tagName';
+    if (stream.match(/^[A-Za-z][\w:-]*(?=\s*=)/)) return 'propertyName';
+    if (stream.match(/^[A-Za-z]/)) return 'keyword';
+    if (stream.match(/^[+-]?(?:\d+\.?\d*|\.\d+)(?:[eE][+-]?\d+)?/)) return 'number';
+    stream.next();
+
+    return null;
+  },
+});
+
+const pathLint = linter((view) => {
+  const problem = pathProblem(view.state.doc.toString());
+
+  return problem ? [{ from: problem.from, to: Math.max(problem.to, problem.from), severity: 'error', message: problem.message }] : [];
+}, { delay: 200 });
+
+export function createPathEditor(parent: HTMLElement, doc: string, onchange: (doc: string) => void): PathEditor {
+  const view = new EditorView({
+    parent,
+    state: EditorState.create({
+      doc,
+      extensions: [
+        history(),
+        drawSelection(),
+        lintGutter(),
+        pathLanguage,
+        pathLint,
+        syntaxHighlighting(highlight),
+        EditorView.lineWrapping,
+        keymap.of([...defaultKeymap, ...historyKeymap, ...lintKeymap]),
+        theme,
+        EditorView.updateListener.of((update) => {
+          if (update.docChanged) onchange(update.state.doc.toString());
+        }),
+      ],
+    }),
+  });
+
+  return { focus: () => view.focus(), destroy: () => view.destroy() };
 }

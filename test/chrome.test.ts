@@ -3,7 +3,8 @@ import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import MarkdownIt from 'markdown-it';
 import { loadCoreSync, boardOfLink, childOf, reparented, saveTheme, setTheme, themePanel, freshThemeName } from '../src/core.ts';
-import { pasteNodes, restack, setSides, ungroup } from '../src/canvas/edits.ts';
+import { pasteNodes, restack, setShape, setSides, ungroup } from '../src/canvas/edits.ts';
+import { SHAPES, SQUARE, customPath, ignoredMarkup, keepShape, pathOf, pathProblem, savedShapes, shapeOf } from '../src/canvas/shapes.ts';
 import { withAlign, withFontRole, withOutlineColor, withPaint, withStrokeWidth } from '../src/canvas/style.ts';
 import { paint } from '../src/canvas/paint.ts';
 import { clampHex, dirty, fontOf, named, resized, roleName, withFont, withFontAdded, withoutFont } from '../src/canvas/palette.ts';
@@ -34,6 +35,60 @@ test('every default style is written as no key', () => {
     { outlineColor: '3', strokeWidth: 3, font: 'secondary', textAlign: 'right' },
   );
   assert.deepEqual(withAlign(withFontRole(withStrokeWidth(withOutlineColor(styled, undefined), 2), 0), 'left'), node);
+});
+
+test('a shape and a sides count replace each other, and no shape is no key', () => {
+  const canvas: Canvas = { nodes: [box('a', 0, 0, 10)], edges: [] };
+  const decision = setShape(setSides(canvas, 'a', 6), 'a', 'decision').nodes[0];
+
+  assert.equal(shapeOf(decision), 'decision');
+  assert.equal('sides' in decision, false);
+  assert.equal('shape' in setSides({ ...canvas, nodes: [decision] }, 'a', 5).nodes[0], false);
+  assert.deepEqual(setShape({ ...canvas, nodes: [decision] }, 'a', undefined).nodes[0], canvas.nodes[0]);
+  assert.equal(shapeOf({ ...decision, shape: 'blob' }), undefined);
+});
+
+test('a custom shape is path data, or the paths of pasted svg markup', () => {
+  assert.equal(customPath('  M0 0\n L10 0 5 8z '), 'M0 0 L10 0 5 8z');
+  assert.equal(customPath('<svg viewBox="0 0 24 24"><path id="a" d="M1 1h2"/><path d="M4 4v2"/></svg>'), 'M1 1h2 M4 4v2');
+  assert.equal(customPath('L1 1'), null);
+  assert.equal(customPath('M0 0 <script>'), null);
+  assert.equal(pathOf({ ...box('a', 0, 0, 10), shape: 'M0 0H1V1Z' }), 'M0 0H1V1Z');
+  assert.equal(pathOf({ ...box('a', 0, 0, 10), shape: 'blob' }), undefined);
+});
+
+test('the path checker points at the first mistake', () => {
+  for (const path of Object.values(SHAPES)) assert.equal(pathProblem(path), null, path);
+  assert.equal(pathProblem('M0,0 l-1.5e2.5,3 4z'), null);
+  assert.deepEqual(pathProblem('M0 0 L1 x'), { from: 8, to: 9, message: 'x is not a path command' });
+  assert.deepEqual(pathProblem('M0 0 L1 Z'), { from: 5, to: 6, message: 'L takes 2 numbers at a time, not 1' });
+  assert.deepEqual(pathProblem('L1 1'), { from: 0, to: 1, message: 'a path starts with M' });
+  assert.deepEqual(pathProblem('M0 0 Z 1'), { from: 5, to: 6, message: 'Z takes no numbers' });
+  assert.deepEqual(pathProblem('M0 0 # 1'), { from: 5, to: 6, message: '# is not part of a path' });
+  assert.deepEqual(pathProblem('<svg><path d="M0 0 C1"/></svg>'), { from: 19, to: 20, message: 'C takes 6 numbers at a time, not 1' });
+  assert.equal(pathProblem('<svg></svg>')?.message, 'no <path d="…"> in this svg');
+  assert.equal(pathProblem('M2 2a1 1 0 011 1a5 5 0 1110 10'), null);
+  assert.deepEqual(pathProblem('M2 2a1 1 0 2 1 1 1'), { from: 11, to: 12, message: 'an arc flag is 0 or 1' });
+  assert.equal(customPath("<svg><path d = 'M0 0h10v10z'/></svg>"), 'M0 0h10v10z');
+  assert.equal(ignoredMarkup('<svg><circle r="2"/><path transform="x" d="M0 0h1"/></svg>'), 'only paths are used, not circle, transform');
+});
+
+test('a redrawn built-in is stored by name, and the square as no key', () => {
+  const canvas: Canvas = { nodes: [box('a', 0, 0, 10)], edges: [] };
+
+  assert.equal(setShape(canvas, 'a', SHAPES.star).nodes[0].shape, 'star');
+  assert.deepEqual(setShape(canvas, 'a', SQUARE).nodes[0], canvas.nodes[0]);
+});
+
+test('saved shapes merge with what another tab stored, without built-ins or repeats', () => {
+  const store = new Map<string, string>([['quadro:shapes', JSON.stringify(['M0 0h1', 'M0 0h1', 'junk'])]]);
+  const localStorage = { getItem: (key: string) => store.get(key) ?? null, setItem: (key: string, value: string) => store.set(key, value) };
+  Object.assign(globalThis, { localStorage });
+
+  assert.deepEqual(savedShapes(), ['M0 0h1']);
+  assert.deepEqual(keepShape([], 'M0 0v1'), ['M0 0h1', 'M0 0v1']);
+  assert.deepEqual(keepShape(['M0 0v1'], SHAPES.note), ['M0 0v1']);
+  delete (globalThis as { localStorage?: unknown }).localStorage;
 });
 
 test('four sides is no key, and the count is clamped to the circle', () => {

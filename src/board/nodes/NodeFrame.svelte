@@ -13,6 +13,7 @@
   import type { CanvasNode, Side } from '../../canvas/types.ts';
   import { paint, PRIMARY, SECONDARY, TEXT } from '../../canvas/paint.ts';
   import { strokeScale, dashPattern, outlineColor, textColor, fontRole, textAlign } from '../../canvas/style.ts';
+  import { fitTransform, pathOf } from '../../canvas/shapes.ts';
   import { sidesPolygon } from '../../core.ts';
   import type { Visual } from '../../script/api.ts';
   import { useBoard } from '../context.ts';
@@ -54,6 +55,7 @@
   const ink = $derived(paint(textColor(node), TEXT, slotCount, node.textColorHex));
   const stroke = $derived(OUTLINE_WIDTH * strokeScale(node));
   const font = $derived(fontOfRole(board.theme, fontRole(node)));
+  const symbol = $derived(pathOf(node));
   const shaped = $derived(typeof node.sides === 'number' && node.sides >= 3 && node.sides !== 4);
   const points = $derived(
     shaped
@@ -100,7 +102,17 @@
   style:--node-fill={shown['--node-fill'] ?? fill}
 >
   <svg class="shape" viewBox="0 0 {boxWidth} {boxHeight}" preserveAspectRatio="none">
-    {#if shaped}
+    {#if symbol}
+      <path
+        d={symbol}
+        transform={fitTransform(symbol, boxWidth, boxHeight)}
+        vector-effect="non-scaling-stroke"
+        style:fill={bare ? 'none' : 'var(--node-fill)'}
+        stroke={outline}
+        stroke-width={stroke}
+        stroke-dasharray={dashPattern(node)}
+      />
+    {:else if shaped}
       <polygon {points} style:fill={bare ? 'none' : 'var(--node-fill)'} stroke={outline} stroke-width={stroke} stroke-dasharray={dashPattern(node)} />
     {:else}
       <rect

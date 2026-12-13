@@ -7,6 +7,7 @@
   import { freshScriptName, scriptsOf, withScript, type ScriptEngine } from '../script/engine.ts';
   import type { NodeChoice, ScriptEditor } from '../script/editor.ts';
   import Icon from './Icon.svelte';
+  import { closeOnBackdrop } from './backdrop.ts';
   import { renderPlainMarkdown } from './markdown.ts';
   import type { BoardSession } from './session.svelte.ts';
 
@@ -87,10 +88,6 @@
   }
 
   const write = (name: string, source: string): void => session.apply((canvas) => withScript(canvas, name, source), `script:${name}`);
-
-  const closeOnBackdrop = (event: MouseEvent & { currentTarget: HTMLDialogElement }): void => {
-    if (event.target === event.currentTarget) event.currentTarget.close();
-  };
 </script>
 
 <aside class="chrome-panel scripts" class:editing aria-label="Scripts" transition:fly={{ x: 8, duration: 150 }}>
@@ -127,7 +124,7 @@
 </aside>
 
 {#if docsOpen}
-  <dialog class="chrome-panel docs" {@attach (dialog) => dialog.showModal()} onclose={() => (docsOpen = false)} onclick={closeOnBackdrop}>
+  <dialog class="chrome-panel docs" {@attach (dialog) => dialog.showModal()} onclose={() => (docsOpen = false)} {@attach closeOnBackdrop}>
     <header class="pages">
       <nav>
         {#each DOCS as { title }, page (title)}
