@@ -7,7 +7,7 @@ import { pasteNodes, restack, setShape, setSides, ungroup } from '../src/canvas/
 import { SHAPES, SQUARE, customPath, ignoredMarkup, keepShape, pathOf, pathProblem, savedShapes, shapeOf } from '../src/canvas/shapes.ts';
 import { withAlign, withFontRole, withOutlineColor, withPaint, withStrokeWidth } from '../src/canvas/style.ts';
 import { paint } from '../src/canvas/paint.ts';
-import { clampHex, dirty, fontOf, named, resized, roleName, withFont, withFontAdded, withoutFont } from '../src/canvas/palette.ts';
+import { alphaOf, clampHex, hexToHsva, hsvaToHex, withAlpha, dirty, fontOf, named, resized, roleName, withFont, withFontAdded, withoutFont } from '../src/canvas/palette.ts';
 import { crumbs, doorText, mapFit, shownName } from '../src/start/spaces.ts';
 import { fitted } from '../src/board/drop.ts';
 import { refusal } from '../src/board/vars.ts';
@@ -177,7 +177,13 @@ test('a palette grows by its last colour between five and twenty', () => {
 
   assert.equal(resized(five, 1)?.colors.at(-1), '#444444');
   assert.equal(resized(five, -1), null);
-  assert.equal(clampHex('#12zz34567'), '#123456');
+  assert.equal(clampHex('#12zz34567'), '#1234567');
+  assert.equal(clampHex('#12zz3456789'), '#12345678');
+  assert.equal(withAlpha('#123456', 50), '#12345680');
+  assert.equal(alphaOf(withAlpha('#12345680', 100)), 100);
+  assert.equal(alphaOf('#12345680'), 50);
+  for (const hex of ['#000000', '#ffffff', '#ff7070', '#12345680', '#00ff0000']) assert.equal(hsvaToHex(hexToHsva(hex)), hex);
+  assert.equal(hsvaToHex({ hue: 120, saturation: 1, value: 1, alpha: 100 }), '#00ff00');
   assert.equal(roleName(6), 'accent-c');
 });
 

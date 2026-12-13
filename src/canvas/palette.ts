@@ -44,9 +44,44 @@ export function resized(theme: Theme, by: 1 | -1): Theme | null {
   return null;
 }
 
-export const clampHex = (typed: string): string => `#${[...typed.replace(/^#/, '')].filter((c) => /[0-9a-f]/i.test(c)).slice(0, 6).join('')}`;
+export const clampHex = (typed: string): string => `#${[...typed.replace(/^#/, '')].filter((c) => /[0-9a-f]/i.test(c)).slice(0, 8).join('')}`;
 
-export const isHex = (color: string): boolean => /^#[0-9a-f]{6}$/i.test(color);
+// A theme colour may carry alpha as #rrggbbaa; the colour picker only ever sees the #rrggbb part.
+export const isHex = (color: string): boolean => /^#(?:[0-9a-f]{6}|[0-9a-f]{8})$/i.test(color);
+
+export const rgbOf = (color: string): string => color.slice(0, 7);
+
+export const alphaOf = (color: string): number => (color.length === 9 ? Math.round((Number.parseInt(color.slice(7), 16) / 255) * 100) : 100);
+
+export const withAlpha = (color: string, percent: number): string =>
+  percent >= 100 ? rgbOf(color) : `${rgbOf(color)}${Math.round((percent / 100) * 255).toString(16).padStart(2, '0')}`;
+
+export interface Hsva {
+  hue: number;
+  saturation: number;
+  value: number;
+  alpha: number;
+}
+
+export function hexToHsva(hex: string): Hsva {
+  const [red, green, blue] = [1, 3, 5].map((at) => Number.parseInt(hex.slice(at, at + 2), 16) / 255);
+  const max = Math.max(red, green, blue);
+  const spread = max - Math.min(red, green, blue);
+  const sector = spread === 0 ? 0 : max === red ? ((green - blue) / spread) % 6 : max === green ? (blue - red) / spread + 2 : (red - green) / spread + 4;
+
+  return { hue: (sector * 60 + 360) % 360, saturation: max === 0 ? 0 : spread / max, value: max, alpha: alphaOf(hex) };
+}
+
+export function hsvaToHex({ hue, saturation, value, alpha }: Hsva): string {
+  const channel = (offset: number): string => {
+    const at = (offset + hue / 60) % 6;
+    const level = value - value * saturation * Math.max(0, Math.min(at, 4 - at, 1));
+
+    return Math.round(level * 255).toString(16).padStart(2, '0');
+  };
+
+  return withAlpha(`#${channel(5)}${channel(3)}${channel(1)}`, alpha);
+}
 
 export const withColor = (theme: Theme, slot: number, color: string): Theme => ({
   ...theme,

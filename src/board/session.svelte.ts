@@ -98,6 +98,13 @@ export class BoardSession {
     this.scheduleSave();
   }
 
+  // Waits out the pending save, for a step that moves the file from under it.
+  async flush(): Promise<void> {
+    clearTimeout(this.saveTimer);
+    if (this.status === 'pending') await this.save();
+    else await this.saving;
+  }
+
   dispose(): void {
     this.stopWatching();
     if (!this.readOnly) removeEventListener('online', this.retryPush);

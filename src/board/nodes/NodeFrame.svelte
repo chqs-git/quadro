@@ -12,7 +12,7 @@
   import { Handle, NodeResizer, Position } from '@xyflow/svelte';
   import type { CanvasNode, Side } from '../../canvas/types.ts';
   import { paint, PRIMARY, SECONDARY, TEXT } from '../../canvas/paint.ts';
-  import { strokeScale, dashPattern, outlineColor, textColor, fontRole, textAlign } from '../../canvas/style.ts';
+  import { strokeScale, dashPattern, outlineColor, textColor, fontRole, textAlign, opacityOf } from '../../canvas/style.ts';
   import { fitTransform, pathOf } from '../../canvas/shapes.ts';
   import { sidesPolygon } from '../../core.ts';
   import type { Visual } from '../../script/api.ts';
@@ -49,10 +49,10 @@
   const slotCount = $derived(board.theme.colors.length);
   const fade = (color: string): string =>
     translucent ? `color-mix(in srgb, ${color} ${TRANSLUCENT_PERCENT}%, transparent)` : color;
-  const fill = $derived(bare ? 'none' : fade(paint(node.color, SECONDARY, slotCount, node.colorHex)));
+  const fill = $derived(bare ? 'none' : fade(paint(node.color, SECONDARY, slotCount, node.colorHex, opacityOf(node, 'color'))));
   const hasOutline = $derived(!bare || outlineColor(node) !== undefined);
-  const outline = $derived(hasOutline ? fade(paint(outlineColor(node), PRIMARY, slotCount, node.outlineColorHex)) : 'none');
-  const ink = $derived(paint(textColor(node), TEXT, slotCount, node.textColorHex));
+  const outline = $derived(hasOutline ? fade(paint(outlineColor(node), PRIMARY, slotCount, node.outlineColorHex, opacityOf(node, 'outlineColor'))) : 'none');
+  const ink = $derived(paint(textColor(node), TEXT, slotCount, node.textColorHex, opacityOf(node, 'textColor')));
   const stroke = $derived(OUTLINE_WIDTH * strokeScale(node));
   const font = $derived(fontOfRole(board.theme, fontRole(node)));
   const symbol = $derived(pathOf(node));
@@ -64,6 +64,10 @@
           .join(' ')
       : '',
   );
+
+  // An image takes the node's shape; text keeps the box, so a diamond does not eat its corners.
+  const clipId = $props.id();
+  const clipped = $derived(bare && (symbol !== undefined || shaped));
 
   let frame: HTMLElement;
   const keyframe = (visual: Visual): Keyframe => ({
@@ -102,6 +106,15 @@
   style:--node-fill={shown['--node-fill'] ?? fill}
 >
   <svg class="shape" viewBox="0 0 {boxWidth} {boxHeight}" preserveAspectRatio="none">
+    {#if clipped}
+      <clipPath id={clipId}>
+        {#if symbol}
+          <path d={symbol} transform={fitTransform(symbol, boxWidth, boxHeight)} />
+        {:else}
+          <polygon {points} />
+        {/if}
+      </clipPath>
+    {/if}
     {#if symbol}
       <path
         d={symbol}
@@ -127,7 +140,7 @@
       />
     {/if}
   </svg>
-  <div class="content">
+  <div class="content" style:clip-path={clipped ? `url(#${clipId})` : undefined}>
     {@render children()}
   </div>
   {@render outside?.()}

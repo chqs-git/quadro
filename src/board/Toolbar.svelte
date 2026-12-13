@@ -4,6 +4,9 @@
   import Icon from './Icon.svelte';
   import { allowEditing, isLocked, publishBoard, setSharePassword, sharedEditLink, sharedLink, stopEditing, stopSharing } from '../storage/share.ts';
   import type { BoardSession, SaveStatus } from './session.svelte.ts';
+  import { renameBoard } from '../storage/boards.ts';
+  import { moveShare } from '../storage/share.ts';
+  import { innerId } from '../core.ts';
 
   interface Props {
     root: FileSystemDirectoryHandle;
@@ -41,6 +44,37 @@
 
   const toggle = (which: Popup): void => {
     popup = popup === which ? null : which;
+    renaming = false;
+    renameError = '';
+  };
+
+  let renaming = $state(false);
+  let renameError = $state('');
+
+  // An inner board keeps its parent's prefix, so the name typed is the one the crumbs show.
+  async function rename(event: KeyboardEvent & { currentTarget: HTMLInputElement }): Promise<void> {
+    if (event.key === 'Escape') return void (renaming = false);
+    const name = event.currentTarget.value.trim();
+    if (event.key !== 'Enter' || name.length === 0) return;
+
+    const from = session.id;
+    const to = trail.length > 1 ? innerId(trail.at(-2)!, name) : name;
+    if (to === from) return void (popup = null);
+
+    try {
+      await session.flush();
+      await renameBoard(root, from, to);
+      await moveShare(root, from, to);
+      popup = null;
+      onopenboard(to);
+    } catch (error) {
+      renameError = (error as Error).message;
+    }
+  }
+
+  const focus = (element: HTMLInputElement): void => {
+    element.focus();
+    element.select();
   };
 
   function closeOnPressAway(event: PointerEvent): void {
@@ -141,6 +175,17 @@
 
 {#if popup === 'page'}
   <div class="chrome-menu popup page" transition:fly={{ y: -6, duration: 150 }}>
+    {#if !oncopy}
+      <button class="chrome-row" onclick={() => choose(onboards)}>Boards</button>
+    {/if}
+    {#if !session.readOnly && !oncopy}
+      {#if renaming}
+        <input class="chrome-field" value={shownName(trail, trail.length - 1)} onkeydown={rename} {@attach focus} />
+        {#if renameError}<p class="error">{renameError}</p>{/if}
+      {:else}
+        <button class="chrome-row" onclick={() => (renaming = true)}>Rename</button>
+      {/if}
+    {/if}
     <button class="chrome-row" onclick={() => choose(ondownload)}>Download</button>
     {#if !session.readOnly}
       <button class="chrome-row" onclick={() => choose(() => picker?.click())}>Import</button>
@@ -290,6 +335,12 @@
   }
   .page {
     left: var(--space-3);
+  }
+  .page .error {
+    max-width: 220px;
+    margin: 0;
+    color: var(--warn);
+    font-size: var(--text-s);
   }
   .share {
     right: var(--space-3);

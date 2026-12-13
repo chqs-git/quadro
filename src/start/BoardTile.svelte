@@ -1,7 +1,7 @@
 <script lang="ts">
   import type { Canvas } from '../canvas/types.ts';
   import { paint, PRIMARY, SECONDARY } from '../canvas/paint.ts';
-  import { outlineColor } from '../canvas/style.ts';
+  import { opacityOf, outlineColor } from '../canvas/style.ts';
   import { resolveTheme } from '../core.ts';
   import { slotVariables } from '../board/theme.ts';
   import { mapFit } from './spaces.ts';
@@ -45,8 +45,8 @@
             style:top="{at.y}px"
             style:width="{Math.max(1, at.width)}px"
             style:height="{Math.max(1, at.height)}px"
-            style:background={paint(node.color, SECONDARY, colors.length, node.colorHex)}
-            style:border-color={paint(outlineColor(node), PRIMARY, colors.length, node.outlineColorHex)}
+            style:background={paint(node.color, SECONDARY, colors.length, node.colorHex, opacityOf(node, 'color'))}
+            style:border-color={paint(outlineColor(node), PRIMARY, colors.length, node.outlineColorHex, opacityOf(node, 'outlineColor'))}
           ></span>
         {/each}
       </span>
