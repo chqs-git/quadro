@@ -6,7 +6,7 @@
 </script>
 
 <script lang="ts">
-  import { fly, scale } from 'svelte/transition';
+  import { fly, scale, slide } from 'svelte/transition';
   import { PRIMARY, SECONDARY, TEXT, paint } from '../canvas/paint.ts';
   import { roleName } from '../canvas/palette.ts';
   import {
@@ -25,9 +25,11 @@
     withPaint,
     withStrokeWidth,
   } from '../canvas/style.ts';
-  import { CIRCLE_SIDES, MIN_SIDES, restack, setSides, sidesOf, updateEdge, updateNode, type Depth } from '../canvas/edits.ts';
+  import { CIRCLE_SIDES, MIN_SIDES, RECT_SIDES, restack, setShape, setSides, sidesOf, updateEdge, updateNode, type Depth } from '../canvas/edits.ts';
+  import { MORE_SHAPES, ROW_SHAPES, SHAPES, SQUARE, fitTransform, keepShape, pathOf, savedShapes, shapeOf } from '../canvas/shapes.ts';
   import type { Canvas } from '../canvas/types.ts';
   import Icon, { type IconName } from './Icon.svelte';
+  import PathWriter from './PathWriter.svelte';
   import type { BoardSession } from './session.svelte.ts';
   import { fontOfRole, fontStack, type BoardTheme } from './theme.ts';
 
@@ -40,7 +42,7 @@
   let { session, theme, target }: Props = $props();
 
   type ColorRow = 'background' | 'outline' | 'text';
-  type Row = ColorRow | 'font';
+  type Row = ColorRow | 'font' | 'shapes';
 
   interface Paint {
     key: string;
@@ -61,6 +63,8 @@
   const STROKE_SCALES = [0.5, 1, 2];
 
   let opened = $state<Row | null>(null);
+  let writing = $state(false);
+  let saved = $state(savedShapes());
 
   const item = $derived(target.kind === 'node' ? target.node : target.edge);
   const id = $derived(item.id);
@@ -77,9 +81,12 @@
       ? { background: paintAt('color', SECONDARY), outline: paintAt('outlineColor', PRIMARY), text: paintAt('textColor', TEXT) }
       : { background: null, outline: paintAt('color', TEXT), text: paintAt('textColor', TEXT) },
   );
-  // An edge has no body and no font, so neither list stays open over one.
-  const shownRow = $derived(opened === 'font' ? (target.kind === 'node' ? 'font' : null) : opened && paints[opened] ? opened : null);
-  const sides = $derived(target.kind === 'node' ? sidesOf(target.node) : null);
+  // An edge has no body, font or shape, so none of their lists stays open over one.
+  const shownRow = $derived(
+    opened === 'font' || opened === 'shapes' ? (target.kind === 'node' ? opened : null) : opened && paints[opened] ? opened : null,
+  );
+  // Sides turn the square into a polygon, so they belong to the square alone.
+  const sides = $derived(target.kind === 'node' && pathOf(target.node) === undefined ? sidesOf(target.node) : null);
 
   type Change = <T extends CanvasNode | CanvasEdge>(item: T) => T;
 
@@ -109,6 +116,22 @@
     opened = opened === row ? null : row;
   };
 
+  function openWriter(): void {
+    opened = null;
+    writing = true;
+  }
+
+  function closeWriter(written: string | null): void {
+    writing = false;
+    session.settle();
+    if (written !== null) saved = keepShape(saved, written);
+  }
+
+  function pickShape(shape: string | undefined): void {
+    opened = null;
+    session.apply((canvas) => setShape(canvas, id, shape));
+  }
+
   const sidesLabel = (count: number): string => (count === CIRCLE_SIDES ? 'circle' : String(count));
 
   function typedSides(event: Event & { currentTarget: HTMLInputElement }): void {
@@ -120,6 +143,12 @@
 </script>
 
 <svelte:window onpointerdowncapture={closeOnPressAway} onkeydown={(event) => event.key === 'Escape' && (opened = null)} />
+
+{#snippet outline(d: string)}
+  <svg class="glyph" viewBox="-0.1 -0.1 1.2 1.2" preserveAspectRatio="none">
+    <path {d} transform={fitTransform(d, 1, 1)} vector-effect="non-scaling-stroke" />
+  </svg>
+{/snippet}
 
 <aside class="chrome-panel shape" aria-label="Configure" transition:fly={{ x: -8, duration: 150 }}>
   {#snippet colorChip(row: ColorRow, paintOf: Paint)}
@@ -220,9 +249,58 @@
       </div>
     {/if}
 
+    {#if target.kind === 'node'}
+      {@const node = target.node}
+      {@const symbol = shapeOf(node)}
+      {@const path = pathOf(node)}
+      {@const choices = [...MORE_SHAPES.map((name) => ({ title: name, shape: name, d: SHAPES[name] })), ...saved.map((d) => ({ title: 'your shape', shape: d, d }))]}
+      <span class="label">shape</span>
+      <div class="anchor">
+        <div class="segments">
+          {#each [undefined, ...ROW_SHAPES] as shape (shape ?? 'square')}
+            <button
+              class="chrome-row"
+              class:on={shape === undefined ? sides === RECT_SIDES : symbol === shape}
+              title={shape ?? 'square'}
+              aria-label={shape ?? 'square'}
+              onclick={() => pickShape(shape)}
+            >
+              {@render outline(shape ? SHAPES[shape] : SQUARE)}
+            </button>
+          {/each}
+          <button
+            class="chrome-row"
+            class:on={shownRow === 'shapes' || (path !== undefined && !(symbol && ROW_SHAPES.includes(symbol)))}
+            title="more shapes"
+            aria-label="more shapes"
+            onclick={() => toggle('shapes')}
+          >
+            <Icon name="plus" />
+          </button>
+        </div>
+        {#if shownRow === 'shapes'}
+          <div class="chrome-menu more" transition:scale={{ start: 0.96, duration: 120 }}>
+            <div class="grid">
+              {#each choices as { title, shape, d } (shape)}
+                <button class="chrome-row" class:on={node.shape === shape} {title} aria-label={title} onclick={() => pickShape(shape)}>
+                  {@render outline(d)}
+                </button>
+              {/each}
+              <button class="chrome-row" title="draw your own" aria-label="draw your own" onclick={openWriter}>
+                <Icon name="pen" />
+              </button>
+            </div>
+          </div>
+        {/if}
+      </div>
+      {#if writing}
+        <PathWriter start={path ?? SQUARE} onpath={(written) => session.apply((canvas) => setShape(canvas, id, written), `shape:${id}`)} onclose={closeWriter} />
+      {/if}
+    {/if}
+
     {#if sides !== null}
-      <span class="label">sides</span>
-      <div class="control">
+      <span class="label" transition:slide={{ duration: 150 }}>sides</span>
+      <div class="control" transition:slide={{ duration: 150 }}>
         <input
           class="slider"
           type="range"
@@ -361,6 +439,39 @@
   }
   .slider:hover::-webkit-slider-thumb {
     transform: scale(1.15);
+  }
+  .glyph {
+    flex-shrink: 0;
+    fill: none;
+    stroke: currentColor;
+    stroke-width: 1.5;
+    stroke-linejoin: round;
+    width: 1.4em;
+    height: 1em;
+  }
+  .more {
+    position: absolute;
+    top: calc(100% + var(--space-1));
+    left: 0;
+    flex-direction: row;
+    gap: var(--space-3);
+    min-width: 0;
+    padding: var(--space-2);
+    transform-origin: top left;
+  }
+  .grid {
+    display: grid;
+    grid-template-columns: repeat(4, 2.25em);
+    align-content: start;
+    gap: var(--space-1);
+  }
+  .grid .chrome-row {
+    height: 2.25em;
+    justify-content: center;
+    padding: 0;
+  }
+  .grid .chrome-row:not(.on) {
+    color: var(--muted);
   }
   .sides {
     width: 4em;

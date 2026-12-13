@@ -1,5 +1,6 @@
 import { freshId, validate } from '../core.ts';
 import { enclosingGroups, withDescendants } from './groups.ts';
+import { storedShape } from './shapes.ts';
 import type { Canvas, CanvasEdge, CanvasNode, Rect } from './types.ts';
 
 const sameRect = (node: CanvasNode, rect: Rect): boolean =>
@@ -83,10 +84,19 @@ export function sidesOf(node: CanvasNode): number {
 // Four is written as no key: the spec already spells that rectangle.
 export const setSides = (canvas: Canvas, id: string, sides: number): Canvas =>
   updateNode(canvas, id, (node) => {
-    const { sides: _removed, ...rest } = node;
+    const { sides: _removed, shape: _shape, ...rest } = node;
     const clamped = Math.round(Math.min(CIRCLE_SIDES, Math.max(MIN_SIDES, sides)));
 
     return clamped === RECT_SIDES ? rest : { ...rest, sides: clamped };
+  });
+
+// A symbol name or path data replaces the polygon, and no shape is the plain rectangle.
+export const setShape = (canvas: Canvas, id: string, shape: string | undefined): Canvas =>
+  updateNode(canvas, id, (node) => {
+    const { sides: _sides, shape: _removed, ...rest } = node;
+    const stored = storedShape(shape);
+
+    return stored === undefined ? rest : { ...rest, shape: stored };
   });
 
 export type Depth = 'back' | 'behind' | 'ahead' | 'front';
