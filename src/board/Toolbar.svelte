@@ -7,13 +7,14 @@
   import { renameBoard } from '../storage/boards.ts';
   import { moveShare } from '../storage/share.ts';
   import { innerId } from '../core.ts';
+  import { parentOf } from '../canvas/parent.ts';
 
   interface Props {
     root: FileSystemDirectoryHandle;
     session: BoardSession;
     path: string[];
     agents: boolean;
-    onopenboard: (id: string) => void;
+    onopenboard: (id: string, from?: string[]) => void;
     onboards: () => void;
     ondownload: () => void;
     onimport: (files: File[]) => void;
@@ -58,7 +59,8 @@
     if (event.key !== 'Enter' || name.length === 0) return;
 
     const from = session.id;
-    const to = trail.length > 1 ? innerId(trail.at(-2)!, name) : name;
+    const parent = parentOf(session.canvas);
+    const to = parent ? innerId(parent, name) : name;
     if (to === from) return void (popup = null);
 
     try {
@@ -66,7 +68,8 @@
       await renameBoard(root, from, to);
       await moveShare(root, from, to);
       popup = null;
-      onopenboard(to);
+      // The same board under a new name: it takes the old one's place in the trail.
+      onopenboard(to, trail.slice(0, -1));
     } catch (error) {
       renameError = (error as Error).message;
     }
@@ -137,6 +140,9 @@
 
 <nav class="title">
   <button class="chrome-icon-button opener" class:on={popup === 'page'} title="Page" onclick={() => toggle('page')}><Icon name="grip" /></button>
+  {#if trail.length > 1}
+    <button class="chrome-icon-button" title="Back to {shownName(trail, trail.length - 2)}" onclick={() => onopenboard(trail.at(-2)!)} transition:scale={{ start: 0.8, duration: 120 }}><Icon name="back" /></button>
+  {/if}
   {#each crumbs(trail.length) as at, step (step)}
     {#if step > 0}<span class="dim">&gt;</span>{/if}
     {#if at === null}

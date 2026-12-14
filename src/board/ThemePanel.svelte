@@ -1,18 +1,15 @@
 <script lang="ts">
-  import { freshThemeName, saveTheme, setFonts, setTheme, themePanel, type Fonts, type Theme } from '../core.ts';
+  import { freshThemeName, saveTheme, setFonts, setStyles, setTheme, themePanel, type Fonts, type Style, type Theme } from '../core.ts';
   import {
     DEFAULT_FONT,
     MAX_COLORS,
     MIN_COLORS,
-    clampHex,
     dirty,
     fontLabel,
     fontOf,
-    isHex,
     named,
     pickTheme,
     resized,
-    roleName,
     themeRows,
     withColor,
     withFont,
@@ -20,7 +17,9 @@
   } from '../canvas/palette.ts';
   import { fly, scale } from 'svelte/transition';
   import Icon from './Icon.svelte';
-  import { FONT_ROLES } from '../canvas/style.ts';
+  import { FONT_ROLES, lookSlot, withLookSlot, withStyle } from '../canvas/style.ts';
+  import { PRIMARY, SECONDARY, TEXT } from '../canvas/paint.ts';
+  import StyleSwatch from './StyleSwatch.svelte';
   import type { BoardSession } from './session.svelte.ts';
   import { fontStack } from './theme.ts';
   import NamePrompt from './NamePrompt.svelte';
@@ -40,20 +39,72 @@
   // Beside the panel, level with the swatch, so the panel itself never moves.
   let picking: { slot: number; top: number; right: number } | null = $state(null);
 
+  function besidePanel(event: MouseEvent & { currentTarget: HTMLElement }): { top: number; right: number } {
+    const row = event.currentTarget.getBoundingClientRect();
+    const panelLeft = event.currentTarget.closest('.theme')?.getBoundingClientRect().left ?? row.left;
+
+    return { top: Math.max(POPUP_GAP, Math.min(row.top, innerHeight - POPUP_HEIGHT - POPUP_GAP)), right: innerWidth - panelLeft + POPUP_GAP };
+  }
+
   function pick(slot: number, event: MouseEvent & { currentTarget: HTMLElement }): void {
     session.settle();
-    if (picking?.slot === slot) return void (picking = null);
-
-    const swatch = event.currentTarget.getBoundingClientRect();
-    const panelLeft = event.currentTarget.closest('.theme')?.getBoundingClientRect().left ?? swatch.left;
-    picking = { slot, top: Math.max(POPUP_GAP, Math.min(swatch.top, innerHeight - POPUP_HEIGHT - POPUP_GAP)), right: innerWidth - panelLeft + POPUP_GAP };
+    styling = null;
+    picking = picking?.slot === slot ? null : { slot, ...besidePanel(event) };
   }
 
   function closeOnPressAway(event: PointerEvent): void {
-    if (picking && !(event.target instanceof Element && event.target.closest('.color-popup, .swatch'))) {
+    if ((picking || styling) && !(event.target instanceof Element && event.target.closest('.color-popup, .swatch, .style-popup, .style-row'))) {
       picking = null;
+      styling = null;
       session.settle();
     }
+  }
+
+  const STYLE_PAINTS = [
+    { key: 'color', label: 'fill', fallback: SECONDARY, clear: true },
+    { key: 'outlineColor', label: 'outline', fallback: PRIMARY, clear: true },
+    { key: 'textColor', label: 'text', fallback: TEXT, clear: false },
+  ];
+
+  let styling: { at: number; top: number; right: number } | null = $state(null);
+  const styles = $derived(panel.styles);
+
+  function openStyle(at: number, event: MouseEvent & { currentTarget: HTMLElement }): void {
+    picking = null;
+    styling = styling?.at === at ? null : { at, ...besidePanel(event) };
+  }
+
+  const writeStyles = (next: Style[], coalesce: string | null = null): void => session.apply((canvas) => setStyles(canvas, next), coalesce);
+
+  const changeStyle = (at: number, change: (style: Style) => Style): void => writeStyles(styles.map((style, had) => (had === at ? change(style) : style)));
+
+  function addStyle(): void {
+    const name = (Array.from({ length: styles.length + 1 }, (_, n) => `style ${n + 1}`)).find((name) => !styles.some((style) => style.name === name))!;
+    writeStyles([...styles, { name, color: '0', outlineColor: '3' }]);
+  }
+
+  // The nodes wearing a style follow it to its new name.
+  function renameStyle(at: number, event: Event & { currentTarget: HTMLInputElement }): void {
+    const from = styles[at].name;
+    const to = event.currentTarget.value.trim();
+    if (!to || to === from || styles.some((style) => style.name === to)) return void (event.currentTarget.value = from);
+
+    session.apply((canvas) => {
+      const restyled = setStyles(canvas, styles.map((style, had) => (had === at ? { ...style, name: to } : style)));
+
+      return { ...restyled, nodes: restyled.nodes.map((node) => (node.style === from ? { ...node, style: to } : node)) };
+    });
+  }
+
+  // Its nodes let go of it, or a later style given the freed name would dress them.
+  function removeStyle(at: number): void {
+    const name = styles[at].name;
+    styling = null;
+    session.apply((canvas) => {
+      const restyled = setStyles(canvas, styles.filter((_, had) => had !== at));
+
+      return { ...restyled, nodes: restyled.nodes.map((node) => (node.style === name ? withStyle(node, undefined) : node)) };
+    });
   }
   let naming: string | null = $state(null);
 
@@ -80,13 +131,6 @@
     return true;
   }
 
-  function typedHex(slot: number, event: Event & { currentTarget: HTMLInputElement }): void {
-    const code = clampHex(event.currentTarget.value);
-    if (code !== event.currentTarget.value) event.currentTarget.value = code;
-
-    if (isHex(code)) write(withColor(live, slot, code.toLowerCase()), `color:${slot}`);
-  }
-
   function saveKey(event: KeyboardEvent): void {
     if ((event.metaKey || event.ctrlKey) && event.key.toLowerCase() === 's') {
       event.preventDefault();
@@ -100,38 +144,73 @@
 {#if picking && picking.slot < live.colors.length}
   {@const slot = picking.slot}
   <div class="chrome-menu color-popup" style:top="{picking.top}px" style:right="{picking.right}px" transition:scale={{ start: 0.94, duration: 140 }}>
-    <span class="popup-role">{roleName(slot)}</span>
     {#key slot}
       <ColorPicker value={live.colors[slot]} onpick={(hex) => write(withColor(live, slot, hex), `color:${slot}`)} />
     {/key}
+    <!-- Only the last goes: removing one between would shift every slot after it. -->
+    {#if slot === live.colors.length - 1 && live.colors.length > MIN_COLORS}
+      <button class="chrome-row remove" onclick={() => { const shrunk = resized(live, -1); picking = null; if (shrunk) write(shrunk); }}><Icon name="close" />Remove</button>
+    {/if}
+  </div>
+{/if}
+
+{#if styling && styling.at < styles.length}
+  {@const at = styling.at}
+  {@const style = styles[at]}
+  <div class="chrome-menu style-popup" style:top="{styling.top}px" style:right="{styling.right}px" transition:scale={{ start: 0.94, duration: 140 }}>
+    {#key style.name}
+      <input class="chrome-field" value={style.name} aria-label="Style name" onchange={(event) => renameStyle(at, event)} onkeydown={(event) => event.key === 'Enter' && event.currentTarget.blur()} />
+    {/key}
+    {#each STYLE_PAINTS as { key, label, fallback, clear } (key)}
+      {@const slot = lookSlot(style, key, fallback)}
+      <span class="popup-label">{label}</span>
+      <div class="slots">
+        {#each live.colors as color, at_slot (at_slot)}
+          <button class="swatch" class:on={slot === at_slot} style:--swatch={color} title={color} aria-label={color} onclick={() => changeStyle(at, (had) => withLookSlot(had, key, at_slot))}></button>
+        {/each}
+        {#if clear}
+          <button class="swatch none" class:on={slot === null} style:--swatch="transparent" title="none" aria-label="none" onclick={() => changeStyle(at, (had) => withLookSlot(had, key, null))}></button>
+        {/if}
+      </div>
+    {/each}
+    <button class="chrome-row remove" onclick={() => removeStyle(at)}><Icon name="close" />Remove</button>
   </div>
 {/if}
 
 <aside class="chrome-panel theme" aria-label="Theme" transition:fly={{ x: 8, duration: 150 }}>
   <div class="group">
     <div class="chrome-list">
-      {#each themeRows(panel) as row (row.name)}
-        <button class="chrome-row" class:on={row.name === live.name} onclick={() => write(pickTheme(panel, row.name) ?? row)}>{row.name}</button>
+      {#each styles as style, at (style.name)}
+        <button class="chrome-row style-row" class:on={styling?.at === at} onclick={(event) => openStyle(at, event)} transition:scale={{ start: 0.96, duration: 120 }}>
+          <StyleSwatch look={style} slotCount={live.colors.length} />
+          {style.name}
+        </button>
       {/each}
+    </div>
+    <button class="chrome-row add-style" title="Add a node style" onclick={addStyle}><Icon name="plus" /></button>
+  </div>
+
+  <div class="group">
+    <div class="palette">
+      {#each live.colors as color, slot (slot)}
+        <button class="swatch" class:on={picking?.slot === slot} style:--swatch={color} title={color} aria-label="Edit {color}" onclick={(event) => pick(slot, event)} transition:scale={{ start: 0.6, duration: 140 }}></button>
+      {/each}
+      {#if live.colors.length < MAX_COLORS}
+        <button class="swatch add" title="Add a colour" aria-label="Add a colour" onclick={() => { const grown = resized(live, 1); if (grown) write(grown); }}><Icon name="plus" /></button>
+      {/if}
     </div>
   </div>
 
   <div class="group">
-  <div class="chrome-list colors">
-    {#each live.colors as color, slot (slot)}
-      <div class="color">
-        <button class="swatch" class:on={picking?.slot === slot} style:--swatch={color} title="Pick {roleName(slot)}" aria-label="Pick {roleName(slot)}" onclick={(event) => pick(slot, event)}></button>
-        <span class="role">{roleName(slot)}</span>
-        <input class="chrome-field hex mono" value={color} oninput={(event) => typedHex(slot, event)} onblur={() => session.settle()} />
-      </div>
-    {/each}
-  </div>
-  <div class="buttons">
-    <button class="chrome-row square" title="Add a color" class:dim={live.colors.length >= MAX_COLORS} onclick={() => { const grown = resized(live, 1); if (grown) write(grown); }}><Icon name="plus" /></button>
-    <button class="chrome-row square" title="Remove a color" class:dim={live.colors.length <= MIN_COLORS} onclick={() => { const shrunk = resized(live, -1); if (shrunk) write(shrunk); }}><Icon name="minus" /></button>
-    <button class="chrome-row grow" class:dim={!unsaved} class:unsaved title="Save (⌘S)" onclick={keep}>Save</button>
-    <button class="chrome-row grow" title="New theme from these colors" onclick={() => (naming = freshThemeName(session.canvas, live.name))}>New</button>
-  </div>
+    <div class="chrome-list">
+      {#each themeRows(panel) as row (row.name)}
+        <button class="chrome-row" class:on={row.name === live.name} onclick={() => write(pickTheme(panel, row.name) ?? row)}>{row.name}</button>
+      {/each}
+    </div>
+    <div class="buttons">
+      <button class="chrome-row grow" class:dim={!unsaved} class:unsaved title="Save (⌘S)" onclick={keep}>Save</button>
+      <button class="chrome-row grow" title="New theme from these colors" onclick={() => (naming = freshThemeName(session.canvas, live.name))}>New</button>
+    </div>
   </div>
 
   <div class="group">
@@ -184,11 +263,25 @@
     max-height: calc(100% - 140px);
     overflow-y: auto;
   }
-  .colors {
-    max-height: 190px;
-    padding-inline: 3px;
+  .palette {
+    display: grid;
+    grid-template-columns: repeat(auto-fill, 1.5em);
+    gap: var(--space-2);
   }
-  .color,
+  .add {
+    display: grid;
+    place-items: center;
+    border: 1px dashed var(--edge);
+    background: none;
+    color: var(--muted);
+  }
+  .add:hover {
+    color: var(--fg);
+  }
+  .add-style {
+    justify-content: center;
+    color: var(--muted);
+  }
   .candidate,
   .buttons {
     display: flex;
@@ -238,7 +331,23 @@
     padding: var(--space-1);
     transform-origin: top right;
   }
-  .popup-role {
+  .style-popup {
+    position: fixed;
+    z-index: 30;
+    gap: var(--space-2);
+    width: 15em;
+    padding: var(--space-2);
+    transform-origin: top right;
+  }
+  .slots {
+    display: flex;
+    flex-wrap: wrap;
+    gap: var(--space-1);
+  }
+  .remove {
+    color: var(--muted);
+  }
+  .popup-label {
     padding: var(--space-1) var(--space-2) 0;
     color: var(--muted);
     font-size: var(--text-s);
@@ -246,9 +355,6 @@
   .role {
     flex-grow: 1;
     color: var(--muted);
-  }
-  .hex {
-    width: 6.5em;
   }
   .unsaved {
     color: var(--warn);

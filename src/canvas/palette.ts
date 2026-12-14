@@ -3,12 +3,8 @@ import type { Fonts, Theme, ThemePanelState } from '../core.ts';
 export const MIN_COLORS = 5;
 export const MAX_COLORS = 20;
 export const DEFAULT_FONT = 'JetBrains Mono';
-const ROLES = ['background', 'primary', 'secondary', 'accent', 'text'];
 const FONT_ROLE_COUNT = 3;
 const ALIASES: Record<string, string> = { '': 'tokyo-night-dark', dark: 'tokyo-night-dark', light: 'tokyo-night-light' };
-
-export const roleName = (slot: number): string =>
-  ROLES[slot] ?? `accent-${String.fromCharCode('b'.charCodeAt(0) + slot - ROLES.length)}`;
 
 export type Named = 'preset' | 'custom' | 'new';
 

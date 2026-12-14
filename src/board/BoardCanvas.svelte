@@ -63,7 +63,7 @@
     path: string[];
     agents: boolean;
     onboards: () => void;
-    onopenboard: (id: string) => void;
+    onopenboard: (id: string, from?: string[]) => void;
     ondownload: () => void;
     onimport: (files: File[]) => void;
     oncopy?: () => void;

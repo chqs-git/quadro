@@ -26,3 +26,7 @@ function solidPaint(color: unknown, fallbackSlot: number, slotCount: number, hex
 
   return slotVariable(fallbackSlot, slotCount);
 }
+
+// A fill that is `tint` percent of its colour over the board's background.
+export const tinted = (fill: string, tint: unknown, slotCount: number): string =>
+  typeof tint === 'number' && tint >= 0 && tint < 100 ? `color-mix(in srgb, ${fill} ${tint}%, ${slotVariable(BACKGROUND, slotCount)})` : fill;

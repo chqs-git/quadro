@@ -1,8 +1,9 @@
 <script lang="ts">
-  import { BaseEdge, EdgeLabel, Position, getBezierPath, useInternalNode, type EdgeProps, type InternalNode } from '@xyflow/svelte';
+  import { BaseEdge, EdgeLabel, Position, getBezierPath, getSmoothStepPath, useInternalNode, type EdgeProps, type InternalNode } from '@xyflow/svelte';
   import { on } from 'svelte/events';
   import type { Rect, Side } from '../../canvas/types.ts';
   import { edgeEnds, interpolate } from '../../core.ts';
+  import { route } from '../../canvas/style.ts';
   import type { FlowEdge } from '../mapping.ts';
   import { absoluteRect } from '../mapping.ts';
   import type { Visual } from '../../script/api.ts';
@@ -18,6 +19,8 @@
     bottom: Position.Bottom,
     left: Position.Left,
   };
+
+  const CORNER_RADIUS = 8;
 
   const fromNode = useInternalNode(() => ({ id: source }));
   const toNode = useInternalNode(() => ({ id: target }));
@@ -35,14 +38,16 @@
     if (!fromNode.current || !toNode.current || !data) return null;
 
     const ends = edgeEnds(drawnRect(fromNode.current, source), data.edge.fromSide, drawnRect(toNode.current, target), data.edge.toSide);
-    const [path, labelX, labelY] = getBezierPath({
+    const between = {
       sourceX: ends.from.x,
       sourceY: ends.from.y,
       sourcePosition: POSITIONS[ends.from.side],
       targetX: ends.to.x,
       targetY: ends.to.y,
       targetPosition: POSITIONS[ends.to.side],
-    });
+    };
+    // Right angles only: two nodes side by side, joined top to top, read as a bracket rather than a sag.
+    const [path, labelX, labelY] = route(data.edge) === 'square' ? getSmoothStepPath({ ...between, borderRadius: CORNER_RADIUS }) : getBezierPath(between);
 
     return { path, labelX, labelY };
   });

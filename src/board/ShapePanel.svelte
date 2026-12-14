@@ -7,8 +7,9 @@
 
 <script lang="ts">
   import { fade, fly, scale, slide } from 'svelte/transition';
-  import { PRIMARY, SECONDARY, TEXT, paint } from '../canvas/paint.ts';
-  import { alphaOf, rgbOf, roleName, withAlpha } from '../canvas/palette.ts';
+  import { TEXT, paint } from '../canvas/paint.ts';
+  import { alphaOf, rgbOf, withAlpha } from '../canvas/palette.ts';
+  import StyleSwatch from './StyleSwatch.svelte';
   import ColorPicker from './ColorPicker.svelte';
   import {
     ALIGNS,
@@ -30,6 +31,12 @@
     withFontRole,
     withPaint,
     withStrokeWidth,
+    withStyle,
+    ROUTES,
+    route,
+    withRoute,
+    styled,
+    LOOK_KEYS,
   } from '../canvas/style.ts';
   import { CIRCLE_SIDES, MIN_SIDES, RECT_SIDES, restack, setShape, setSides, sidesOf, updateEdge, updateNode, type Depth } from '../canvas/edits.ts';
   import { MORE_SHAPES, ROW_SHAPES, SHAPES, SQUARE, fitTransform, keepShape, pathOf, savedShapes, shapeOf } from '../canvas/shapes.ts';
@@ -47,8 +54,8 @@
 
   let { session, theme, target }: Props = $props();
 
-  type ColorRow = 'background' | 'outline' | 'text';
-  type Row = ColorRow | 'font' | 'shapes';
+  type ColorRow = 'line' | 'text';
+  type Row = ColorRow | 'style' | 'font' | 'shapes';
 
   interface Paint {
     key: string;
@@ -85,15 +92,11 @@
 
     return { key, names: typeof names === 'string' && names !== '' ? names : undefined, hex: item[hexKey(key)], fallback, opacity: opacityOf(item, key) };
   };
-  const paints = $derived<Record<ColorRow, Paint | null>>(
-    target.kind === 'node'
-      ? { background: paintAt('color', SECONDARY), outline: paintAt('outlineColor', PRIMARY), text: paintAt('textColor', TEXT) }
-      : { background: null, outline: paintAt('color', TEXT), text: paintAt('textColor', TEXT) },
-  );
-  // An edge has no body, font or shape, so none of their lists stays open over one.
-  const shownRow = $derived(
-    opened === 'font' || opened === 'shapes' ? (target.kind === 'node' ? opened : null) : opened && paints[opened] ? opened : null,
-  );
+  // A node's colours come from a theme style; an edge still picks its own.
+  const paints = $derived<Record<ColorRow, Paint> | null>(target.kind === 'edge' ? { line: paintAt('color', TEXT), text: paintAt('textColor', TEXT) } : null);
+  const shownRow = $derived(opened === 'line' || opened === 'text' ? (paints ? opened : null) : target.kind === 'node' ? opened : null);
+  const styleName = $derived(typeof item.style === 'string' ? item.style : undefined);
+  const pickedStyle = $derived(theme.styles.find((style) => style.name === styleName));
   // Sides turn the square into a polygon, so they belong to the square alone.
   const sides = $derived(target.kind === 'node' && pathOf(target.node) === undefined ? sidesOf(target.node) : null);
 
@@ -122,9 +125,6 @@
     edit((item) => withOpacity(withPaint(item, paintOf.key, rgbOf(hex), theme.colors), paintOf.key, alphaOf(hex)), `color:${id}:${paintOf.key}`);
   }
 
-  const nameOf = (paintOf: Paint): string =>
-    paintOf.names === undefined ? roleName(paintOf.fallback) : /^\d+$/.test(paintOf.names) ? roleName(Number(paintOf.names)) : paintOf.names;
-
   const isPicked = (paintOf: Paint, slot: number): boolean =>
     paintOf.names === undefined ? slot === paintOf.fallback : paintOf.names === String(slot);
 
@@ -135,6 +135,11 @@
     opened = opened === row ? null : row;
     custom = false;
   };
+
+  function pickStyle(name: string): void {
+    opened = null;
+    edit((item) => withStyle(item, name));
+  }
 
   function openWriter(): void {
     opened = null;
@@ -176,7 +181,7 @@
     <div class="anchor">
       <button class="chrome-row chip" class:on={shownRow === row} onclick={() => toggle(row)}>
         <span class="chrome-dot" style:background={paint(paintOf.names, paintOf.fallback, slotCount, paintOf.hex, paintOf.opacity)}></span>
-        {nameOf(paintOf)}
+        <span class="mono">{withAlpha(hexOf(paintOf), paintOf.opacity)}</span>
       </button>
       {#if shownRow === row}
         <div class="chrome-menu dropdown" class:custom role="listbox" transition:scale={{ start: 0.96, duration: 120 }}>
@@ -185,16 +190,14 @@
               {#key id}<ColorPicker value={withAlpha(hexOf(paintOf), paintOf.opacity)} onpick={(hex) => pickCustom(paintOf, hex)} />{/key}
             </div>
           {:else}
-          <button class="chrome-row" onclick={() => (custom = true)}>
-            <Icon name="plus" />
-            new
-          </button>
-          {#each theme.colors as color, slot (slot)}
-            <button class="chrome-row" class:on={isPicked(paintOf, slot)} onclick={() => setColor(paintOf, slot === paintOf.fallback ? undefined : String(slot))}>
-              <span class="chrome-dot" style:background={color}></span>
-              {roleName(slot)}
-            </button>
-          {/each}
+          <div class="swatches">
+            {#each theme.colors as color, slot (slot)}
+              <button class="chrome-row" class:on={isPicked(paintOf, slot)} title={color} aria-label={color} onclick={() => setColor(paintOf, slot === paintOf.fallback ? undefined : String(slot))}>
+                <span class="chrome-dot" style:background={color}></span>
+              </button>
+            {/each}
+            <button class="chrome-row" title="custom colour" aria-label="custom colour" onclick={() => (custom = true)}><Icon name="plus" /></button>
+          </div>
           {/if}
         </div>
       {/if}
@@ -202,9 +205,29 @@
   {/snippet}
 
   <div class="group">
-    {#each ['background', 'outline', 'text'] as const as row (row)}
-      {#if paints[row]}{@render colorChip(row, paints[row])}{/if}
-    {/each}
+    {#if paints}
+      {#each ['line', 'text'] as const as row (row)}
+        {@render colorChip(row, paints[row])}
+      {/each}
+    {:else}
+      <span class="label">style</span>
+      <div class="anchor">
+        <button class="chrome-row chip" class:on={shownRow === 'style'} onclick={() => toggle('style')}>
+          <StyleSwatch look={styled(item, theme.styles)} {slotCount} />
+          <span class:dim={!pickedStyle}>{pickedStyle?.name ?? (LOOK_KEYS.some((key) => key in item) ? 'custom' : 'default')}</span>
+        </button>
+        {#if shownRow === 'style'}
+          <div class="chrome-menu dropdown" role="listbox" transition:scale={{ start: 0.96, duration: 120 }}>
+            {#each theme.styles as style (style.name)}
+              <button class="chrome-row" class:on={style.name === styleName} onclick={() => pickStyle(style.name)}>
+                <StyleSwatch look={style} {slotCount} />
+                {style.name}
+              </button>
+            {/each}
+          </div>
+        {/if}
+      </div>
+    {/if}
   </div>
 
   {#if target.kind === 'node'}
@@ -279,6 +302,13 @@
       <div class="segments">
         {#each DASHES as line (line)}
           <button class="chrome-row" class:on={dash(target.edge) === line} onclick={() => edit((item) => withDash(item, line))}>{line}</button>
+        {/each}
+      </div>
+
+      <span class="label">path</span>
+      <div class="segments">
+        {#each ROUTES as to (to)}
+          <button class="chrome-row" class:on={route(target.edge) === to} onclick={() => edit((item) => withRoute(item, to))}>{to}</button>
         {/each}
       </div>
     {/if}
@@ -501,6 +531,18 @@
     padding: 0;
   }
   .grid .chrome-row:not(.on) {
+    color: var(--muted);
+  }
+  .swatches {
+    display: grid;
+    grid-template-columns: repeat(5, 1fr);
+    gap: var(--space-1);
+  }
+  .swatches .chrome-row {
+    justify-content: center;
+    padding: var(--space-1);
+  }
+  .dim {
     color: var(--muted);
   }
   .sides {
