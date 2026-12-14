@@ -237,8 +237,8 @@
       Each board is a .canvas file in the folder you picked: plain JSON that Claude Code, Codex or any agent that edits
       files can change.
     </p>
-    <p>Open a terminal in that folder and ask in plain words:</p>
-    <code class="mono">claude "add a card for Day 3 to {session.id}.canvas"</code>
+    <p>Open a terminal in that folder and ask in plain words, pointing the agent at the Quadro skill:</p>
+    <code class="mono">claude "read {location.origin}/skill/SKILL.md, then add a card for Day 3 to {session.id}.canvas"</code>
     <p>
       The open board reloads by itself when its file changes. Let the agent finish before you edit: two saves at the same
       moment and one is lost.
