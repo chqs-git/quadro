@@ -1,6 +1,7 @@
 <script lang="ts">
   import { untrack } from 'svelte';
   import { hexToHsva, hsvaToHex, isHex, type Hsva } from '../canvas/palette.ts';
+  import Icon from './Icon.svelte';
 
   interface Props {
     value: string;
@@ -26,6 +27,14 @@
     const box = event.currentTarget.getBoundingClientRect();
     const clamp = (fraction: number): number => Math.min(1, Math.max(0, fraction));
     set({ saturation: clamp((event.clientX - box.left) / box.width), value: 1 - clamp((event.clientY - box.top) / box.height) });
+  }
+
+  // Chromium only; picks from anywhere on screen, board or chrome, and keeps the opacity already set.
+  const Dropper = (window as { EyeDropper?: new () => { open: () => Promise<{ sRGBHex: string }> } }).EyeDropper;
+
+  async function drop(): Promise<void> {
+    const picked = await new Dropper!().open().catch(() => null);
+    if (picked && isHex(picked.sRGBHex)) set({ ...hexToHsva(picked.sRGBHex), alpha: color.alpha });
   }
 
   function typed(event: Event & { currentTarget: HTMLInputElement }): void {
@@ -59,7 +68,12 @@
     style:--opaque={opaque}
     oninput={(event) => set({ alpha: Number(event.currentTarget.value) })}
   />
-  <input class="chrome-field mono" value={hex} aria-label="hex" onchange={typed} />
+  <div class="row">
+    <input class="chrome-field mono" value={hex} aria-label="hex" onchange={typed} />
+    {#if Dropper}
+      <button class="chrome-row dropper" title="Pick a colour from the screen" aria-label="Pick a colour from the screen" onclick={drop}><Icon name="eyedropper" /></button>
+    {/if}
+  </div>
 </div>
 
 <style>
@@ -146,6 +160,18 @@
   .hue:active::-moz-range-thumb,
   .alpha:active::-moz-range-thumb {
     transform: scale(1.4);
+  }
+  .row {
+    display: flex;
+    gap: var(--space-1);
+  }
+  .row .chrome-field {
+    flex: 1;
+    min-width: 0;
+  }
+  .dropper {
+    flex-shrink: 0;
+    color: var(--muted);
   }
   .chrome-field {
     outline: 1px solid transparent;

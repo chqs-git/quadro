@@ -252,3 +252,32 @@ input:focus-visible {
     opacity: 0.5;
   }
 }
+
+/* The checks show through a translucent colour; the ring sits inside, as a scrolling list clips outside. */
+.swatch {
+  flex-shrink: 0;
+  width: 1.5em;
+  height: 1.5em;
+  padding: 0;
+  border: none;
+  border-radius: var(--radius-s);
+  background:
+    linear-gradient(var(--swatch), var(--swatch)),
+    repeating-conic-gradient(#999 0 25%, #ddd 0 50%) 0 0 / 8px 8px;
+  cursor: pointer;
+  box-shadow: inset 0 0 0 0 var(--accent);
+  transition:
+    transform var(--fast) var(--ease),
+    box-shadow var(--fast) var(--ease);
+}
+.swatch:hover {
+  transform: scale(1.12);
+}
+.swatch:active {
+  transform: scale(0.94);
+}
+.swatch.on {
+  box-shadow:
+    inset 0 0 0 2px var(--accent),
+    inset 0 0 0 3px var(--surface);
+}

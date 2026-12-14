@@ -86,6 +86,18 @@ export const opacityKey = (key: string): string => `${key}Opacity`;
 
 export const FULL_OPACITY = 100;
 
+// Percent of the fill over the board's background; a full fill is no tint at all.
+export function tintOf(item: Styled): number {
+  const tint = item.colorTint;
+
+  return typeof tint === 'number' && tint >= 0 && tint <= FULL_OPACITY ? tint : FULL_OPACITY;
+}
+
+export const withTint = <T extends Styled>(item: T, tint: number): T => withKey(item, 'colorTint', tint, FULL_OPACITY);
+
+// Core's accent styles use this; the tinted row of fills offers the same.
+export const TINT = 20;
+
 export function opacityOf(item: Styled, key: string): number {
   const opacity = item[opacityKey(key)];
 
@@ -128,4 +140,14 @@ export function withLookSlot<T extends Styled>(look: T, key: string, slot: numbe
   const opacity = slot === null ? 0 : opacityOf(look, key) === 0 ? FULL_OPACITY : opacityOf(look, key);
 
   return withOpacity(painted, key, opacity);
+}
+
+// Written over a style, so opacity, hex and tint are explicit: the style's own would otherwise show through.
+export function withOwnSlot<T extends Styled>(item: T, look: Styled, key: string, slot: number | null, colors: readonly string[], tint?: number): T {
+  const painted = withLookSlot(look, key, slot);
+  const own = withKey(withKey(item, hexKey(key), slot === null ? undefined : colors[slot], undefined), key, painted[key], undefined);
+  const opaque = { ...own, [opacityKey(key)]: opacityOf(painted, key) };
+  if (tint === undefined) return opaque;
+
+  return tint === FULL_OPACITY && tintOf(look) < FULL_OPACITY ? { ...opaque, colorTint: tint } : withTint(opaque, tint);
 }

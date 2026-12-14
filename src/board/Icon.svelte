@@ -25,6 +25,7 @@
     to_front: 'M8 13V5M5 8l3-3 3 3M3 2.5h10',
     share: 'M8 10V2.5M5 5.5l3-3 3 3M3.5 8.5v5h9v-5',
     pen: 'M10.5 2.5l3 3L6 13H3v-3zM9 4l3 3',
+    eyedropper: 'M10 3.5a1.8 1.8 0 012.5 2.5L11 7.5 8.5 5zM9.5 6L4 11.5l-.5 1 1-.5L10 6.5',
   };
 
   export type IconName = keyof typeof SOLID | keyof typeof STROKE;
