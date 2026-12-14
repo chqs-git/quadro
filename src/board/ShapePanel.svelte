@@ -37,7 +37,9 @@
     withRoute,
     styled,
     LOOK_KEYS,
+    withOwnSlot,
   } from '../canvas/style.ts';
+  import LookSlots from './LookSlots.svelte';
   import { CIRCLE_SIDES, MIN_SIDES, RECT_SIDES, restack, setShape, setSides, sidesOf, updateEdge, updateNode, type Depth } from '../canvas/edits.ts';
   import { MORE_SHAPES, ROW_SHAPES, SHAPES, SQUARE, fitTransform, keepShape, pathOf, savedShapes, shapeOf } from '../canvas/shapes.ts';
   import type { Canvas } from '../canvas/types.ts';
@@ -103,8 +105,29 @@
   type Change = <T extends CanvasNode | CanvasEdge>(item: T) => T;
 
   function closeOnPressAway(event: PointerEvent): void {
-    if (opened && !(event.target instanceof Element && event.target.closest('.anchor'))) opened = null;
+    const inside = (selector: string): boolean => event.target instanceof Element && event.target.closest(selector) !== null;
+    if (opened && !inside('.anchor')) opened = null;
+    if (tuning && !inside('.tune-popup, .tune')) tuning = null;
   }
+
+  // Beside the panel, level with the button, so the panel itself never moves.
+  let tuning: { top: number; left: number } | null = $state(null);
+
+  // Placed for the node it opened on; another selection would leave it stranded.
+  $effect(() => {
+    void id;
+    tuning = null;
+  });
+  const POPUP_GAP = 8;
+
+  function tune(event: MouseEvent & { currentTarget: HTMLElement }): void {
+    opened = null;
+    const panel = event.currentTarget.closest('.shape')!.getBoundingClientRect();
+    tuning = tuning ? null : { top: event.currentTarget.getBoundingClientRect().top, left: panel.right + POPUP_GAP };
+  }
+
+  // The node's own keys win over its style's, so an override is just a key on the node.
+  const resetLook = (): void => edit((item) => withStyle(item, styleName));
 
   $effect(() => {
     if (opened === null) session.settle();
@@ -167,7 +190,7 @@
   }
 </script>
 
-<svelte:window onpointerdowncapture={closeOnPressAway} onkeydown={(event) => event.key === 'Escape' && (opened = null)} />
+<svelte:window onpointerdowncapture={closeOnPressAway} onkeydown={(event) => event.key === 'Escape' && ((opened = null), (tuning = null))} />
 
 {#snippet outline(d: string)}
   <svg class="glyph" viewBox="-0.1 -0.1 1.2 1.2" preserveAspectRatio="none">
@@ -211,7 +234,7 @@
       {/each}
     {:else}
       <span class="label">style</span>
-      <div class="anchor">
+      <div class="anchor with-tune">
         <button class="chrome-row chip" class:on={shownRow === 'style'} onclick={() => toggle('style')}>
           <StyleSwatch look={styled(item, theme.styles)} {slotCount} />
           <span class:dim={!pickedStyle}>{pickedStyle?.name ?? (LOOK_KEYS.some((key) => key in item) ? 'custom' : 'default')}</span>
@@ -226,7 +249,18 @@
             {/each}
           </div>
         {/if}
+        <button class="chrome-row tune" class:on={tuning !== null} title="Customise for this node" aria-label="Customise for this node" onclick={tune}><Icon name="pen" /></button>
       </div>
+      {#if tuning}
+        {@const overridden = LOOK_KEYS.some((key) => key in item)}
+        <div class="chrome-menu tune-popup" style:top="{tuning.top}px" style:left="{tuning.left}px" transition:scale={{ start: 0.94, duration: 140 }}>
+          <LookSlots look={styled(item, theme.styles)} colors={theme.colors} onslot={(key, slot, tint) => edit((item) => withOwnSlot(item, styled(item, theme.styles), key, slot, theme.colors, tint))}
+          />
+          {#if overridden}
+            <button class="chrome-row reset" transition:slide={{ duration: 120 }} onclick={resetLook}><Icon name="undo" />Reset to {pickedStyle?.name ?? 'default'}</button>
+          {/if}
+        </div>
+      {/if}
     {/if}
   </div>
 
@@ -542,8 +576,26 @@
     justify-content: center;
     padding: var(--space-1);
   }
-  .dim {
+  .dim,
+  .reset {
     color: var(--muted);
+  }
+  .with-tune {
+    display: flex;
+    gap: var(--space-1);
+  }
+  .with-tune .chip {
+    flex: 1;
+  }
+  .tune {
+    flex-shrink: 0;
+    color: var(--muted);
+  }
+  .tune-popup {
+    gap: var(--space-2);
+    width: 15em;
+    padding: var(--space-2);
+    transform-origin: top left;
   }
   .sides {
     width: 4em;

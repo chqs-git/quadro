@@ -695,7 +695,7 @@
   {/if}
   <ScriptPanels panels={scriptPanels} {vars} onact={act} onsettle={() => session.settle()} />
   {#if panel === 'theme'}
-    <ThemePanel {session} />
+    <ThemePanel {session} node={target?.kind === 'node' ? target.node : undefined} />
   {:else if panel === 'scripts'}
     <ScriptPanel {session} {engine} errors={scriptErrors} onclose={() => (panel = null)} />
   {/if}

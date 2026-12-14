@@ -17,15 +17,17 @@
   } from '../canvas/palette.ts';
   import { fly, scale } from 'svelte/transition';
   import Icon from './Icon.svelte';
-  import { FONT_ROLES, lookSlot, withLookSlot, withStyle } from '../canvas/style.ts';
-  import { PRIMARY, SECONDARY, TEXT } from '../canvas/paint.ts';
+  import { FONT_ROLES, LOOK_KEYS, styled, withLookSlot, withStyle, withTint } from '../canvas/style.ts';
+  import LookSlots from './LookSlots.svelte';
   import StyleSwatch from './StyleSwatch.svelte';
   import type { BoardSession } from './session.svelte.ts';
   import { fontStack } from './theme.ts';
   import NamePrompt from './NamePrompt.svelte';
   import ColorPicker from './ColorPicker.svelte';
 
-  let { session }: { session: BoardSession } = $props();
+  import type { CanvasNode } from '../canvas/types.ts';
+
+  let { session, node }: { session: BoardSession; node?: CanvasNode } = $props();
 
   const panel = $derived(themePanel(session.canvas));
   const live = $derived(panel.live);
@@ -60,12 +62,6 @@
     }
   }
 
-  const STYLE_PAINTS = [
-    { key: 'color', label: 'fill', fallback: SECONDARY, clear: true },
-    { key: 'outlineColor', label: 'outline', fallback: PRIMARY, clear: true },
-    { key: 'textColor', label: 'text', fallback: TEXT, clear: false },
-  ];
-
   let styling: { at: number; top: number; right: number } | null = $state(null);
   const styles = $derived(panel.styles);
 
@@ -80,7 +76,9 @@
 
   function addStyle(): void {
     const name = (Array.from({ length: styles.length + 1 }, (_, n) => `style ${n + 1}`)).find((name) => !styles.some((style) => style.name === name))!;
-    writeStyles([...styles, { name, color: '0', outlineColor: '3' }]);
+    const look: Record<string, unknown> = node ? styled(node, styles) : {};
+    const copied = Object.fromEntries(LOOK_KEYS.filter((key) => key in look).map((key) => [key, look[key]]));
+    writeStyles([...styles, { color: '0', outlineColor: '3', ...copied, name }]);
   }
 
   // The nodes wearing a style follow it to its new name.
@@ -161,18 +159,8 @@
     {#key style.name}
       <input class="chrome-field" value={style.name} aria-label="Style name" onchange={(event) => renameStyle(at, event)} onkeydown={(event) => event.key === 'Enter' && event.currentTarget.blur()} />
     {/key}
-    {#each STYLE_PAINTS as { key, label, fallback, clear } (key)}
-      {@const slot = lookSlot(style, key, fallback)}
-      <span class="popup-label">{label}</span>
-      <div class="slots">
-        {#each live.colors as color, at_slot (at_slot)}
-          <button class="swatch" class:on={slot === at_slot} style:--swatch={color} title={color} aria-label={color} onclick={() => changeStyle(at, (had) => withLookSlot(had, key, at_slot))}></button>
-        {/each}
-        {#if clear}
-          <button class="swatch none" class:on={slot === null} style:--swatch="transparent" title="none" aria-label="none" onclick={() => changeStyle(at, (had) => withLookSlot(had, key, null))}></button>
-        {/if}
-      </div>
-    {/each}
+    <LookSlots look={style} colors={live.colors} onslot={(key, slot, tint) => changeStyle(at, (had) => (tint === undefined ? withLookSlot(had, key, slot) : withTint(withLookSlot(had, key, slot), tint)))}
+    />
     <button class="chrome-row remove" onclick={() => removeStyle(at)}><Icon name="close" />Remove</button>
   </div>
 {/if}
@@ -293,37 +281,6 @@
     flex: 1;
     justify-content: center;
   }
-  /* The checks show through a translucent colour. */
-  .swatch {
-    flex-shrink: 0;
-    width: 1.5em;
-    height: 1.5em;
-    padding: 0;
-    border: none;
-    border-radius: var(--radius-s);
-    background:
-      linear-gradient(var(--swatch), var(--swatch)),
-      repeating-conic-gradient(#999 0 25%, #ddd 0 50%) 0 0 / 8px 8px;
-  }
-  .swatch {
-    cursor: pointer;
-    box-shadow: inset 0 0 0 0 var(--accent);
-    transition:
-      transform var(--fast) var(--ease),
-      box-shadow var(--fast) var(--ease);
-  }
-  .swatch:hover {
-    transform: scale(1.12);
-  }
-  .swatch:active {
-    transform: scale(0.94);
-  }
-  /* Inside the swatch: the scrolling list would clip anything drawn outside it. */
-  .swatch.on {
-    box-shadow:
-      inset 0 0 0 2px var(--accent),
-      inset 0 0 0 3px var(--surface);
-  }
   .color-popup {
     position: fixed;
     z-index: 30;
@@ -339,18 +296,8 @@
     padding: var(--space-2);
     transform-origin: top right;
   }
-  .slots {
-    display: flex;
-    flex-wrap: wrap;
-    gap: var(--space-1);
-  }
   .remove {
     color: var(--muted);
-  }
-  .popup-label {
-    padding: var(--space-1) var(--space-2) 0;
-    color: var(--muted);
-    font-size: var(--text-s);
   }
   .role {
     flex-grow: 1;

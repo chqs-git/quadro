@@ -123,6 +123,16 @@ test('a style paints a node until the node says otherwise', async () => {
   assert.deepEqual(withLookSlot({ name: 'half', color: '1', colorOpacity: 40 }, 'color', 3), { name: 'half', color: '3', colorOpacity: 40 });
 });
 
+test('a node override shows through a style that paints nothing', async () => {
+  const { styled, withOwnSlot } = await import('../src/canvas/style.ts');
+  const styles = [{ name: 'ghost', colorOpacity: 0 }];
+  const node: Record<string, unknown> = { id: 'a', style: 'ghost' };
+  const tuned = withOwnSlot(node, styled(node, styles), 'color', 2, ['#000000', '#111111', '#222222'], 100);
+
+  assert.deepEqual(styled(tuned, styles), { id: 'a', style: 'ghost', color: '2', colorHex: '#222222', colorOpacity: 100 });
+  assert.equal(withOwnSlot(node, { colorTint: 20 }, 'color', 2, [], 100).colorTint, 100);
+});
+
 test('following links grows the trail and going back cuts it', async () => {
   const { walked } = await import('../src/start/spaces.ts');
 
