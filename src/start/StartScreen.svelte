@@ -1,7 +1,11 @@
 <script lang="ts">
   import type { Home } from '../storage/home.ts';
-  import { createBoard, deleteBoard, listBoardsWithParents, renameBoard, type ListedBoard } from '../storage/boards.ts';
-  import { boardTree } from './boardTree.ts';
+  import { createBoard, deleteBoard, listBoardsWithParents, moveToGroup, renameBoard, type ListedBoard } from '../storage/boards.ts';
+  import { boardTree, byGroup } from './boardTree.ts';
+  import { groupOf } from '../canvas/parent.ts';
+  import { flip } from 'svelte/animate';
+  import { fly } from 'svelte/transition';
+  import NamePrompt from '../board/NamePrompt.svelte';
   import BoardTile from './BoardTile.svelte';
   import ContextMenu, { type MenuItem } from '../board/ContextMenu.svelte';
   import { exportBoard, importFiles } from '../storage/transfer.ts';
@@ -24,6 +28,13 @@
   let loading = $state(true);
   let importing = $state(false);
   let shared: { entry: SharedEntry; canvas?: Canvas }[] = $state([]);
+  let group: string | null = $state(null);
+  const NEW_GROUP = 'new group…';
+  let filing: { x: number; y: number; ids: string[]; value: string } | null = $state(null);
+
+  const groupOfBoard = (board: ListedBoard): string | null => (board.canvas ? groupOf(board.canvas) : null);
+  const groups = $derived(byGroup(boards, groupOfBoard));
+  const shownBoards = $derived(group === null ? boards : boards.filter((board) => groupOfBoard(board) === group));
 
   const refreshShared = async (): Promise<void> => {
     shared = await Promise.all(sharedWithMe().map(async (entry) => ({ entry, canvas: await sharedCanvas(entry) })));
@@ -54,7 +65,33 @@
     }
   }
 
-  const create = (): Promise<void> => run(async () => onopen(await createBoard(home.root)));
+  const create = (): Promise<void> =>
+    run(async () => {
+      const id = await createBoard(home.root);
+      if (group) await moveToGroup(home.root, id, group);
+      onopen(id);
+    });
+
+  // `null` takes the boards out of their group. A group shown and emptied by the move is followed to where its boards went.
+  const file = (ids: string[], to: string | null): Promise<void> =>
+    run(async () => {
+      for (const id of ids) await moveToGroup(home.root, id, to);
+      await refresh();
+      if (group !== null && !groups.some((had) => had.name === group)) group = to;
+    });
+
+  function groupMenu(event: MouseEvent, name: string, ids: string[]): void {
+    event.preventDefault();
+
+    menu = {
+      x: event.clientX,
+      y: event.clientY,
+      items: [
+        { label: 'rename', run: () => (filing = { x: event.clientX, y: event.clientY, ids, value: name }) },
+        { label: 'ungroup', run: () => void file(ids, null) },
+      ],
+    };
+  }
 
   // An empty list is a board to start on, not a screen to stare at.
   $effect(() => {
@@ -85,10 +122,30 @@
     });
   }
 
-  function tileMenu(event: MouseEvent, id: string): void {
+  // The groups there are, as a list; only a new one is typed.
+  function pickGroup(event: MouseEvent, id: string, had: string | null): void {
+    const at = { x: event.clientX, y: event.clientY };
+    const others = groups.map((known) => known.name).filter((name) => name !== had && name !== NEW_GROUP);
+
+    menu = {
+      ...at,
+      items: [
+        ...others.map((name) => ({ label: name, run: () => void file([id], name) })),
+        { label: NEW_GROUP, run: () => (filing = { ...at, ids: [id], value: '' }) },
+      ],
+    };
+  }
+
+  function tileMenu(event: MouseEvent, board: ListedBoard): void {
     event.preventDefault();
 
-    const items: MenuItem[] = [{ label: 'rename', run: () => (renaming = id) }];
+    const { id } = board;
+    const had = groupOfBoard(board);
+    const items: MenuItem[] = [
+      { label: 'rename', run: () => (renaming = id) },
+      { label: had ? 'move to group' : 'add to group', run: () => pickGroup(event, id, had) },
+    ];
+    if (had) items.push({ label: 'remove from group', run: () => void file([id], null) });
     if (home.kind === 'browser') items.push({ label: 'export', run: () => void run(() => exportBoard(home.root, id)) });
     items.push({ label: 'delete', run: () => remove(id) });
 
@@ -119,65 +176,125 @@
 </script>
 
 <!-- svelte-ignore a11y_no_static_element_interactions -->
-<main class="start" ondragover={(event) => event.preventDefault()} ondrop={dropFiles}>
-  <header>
-    <h1>Boards</h1>
-    {#if home.kind === 'folder'}<span class="muted">{home.root.name}</span>{/if}
-    <button class="switch" onclick={onswitch}>Switch</button>
-  </header>
-
-  {#if home.kind === 'browser'}
-    <p class="note">These boards live only in this browser. Right-click one to export a copy.</p>
-  {/if}
-
-  <div class="grid">
-    {#if loading}
-      {#each [0, 1, 2] as at (at)}<div class="skeleton tile"></div>{/each}
-    {/if}
-    {#each boards as board (board.id)}
-      <BoardTile
-        label={board.id}
-        canvas={board.canvas}
-        renaming={renaming === board.id}
-        onopen={() => onopen(board.id)}
-        onmenu={(event) => tileMenu(event, board.id)}
-        onrename={(name) => rename(board.id, name)}
-      />
-    {/each}
-    {#if !loading}<BoardTile label="New board" onopen={create} />{/if}
-  </div>
-
-  {#if shared.length > 0}
-    <section class="shared">
-      <h2>Shared with you</h2>
-      <div class="grid">
-        {#each shared as { entry, canvas } (entry.id)}
-          <BoardTile label={entry.edit ? entry.board : `${entry.board} (view)`} {canvas} onopen={() => openShared(entry)} onmenu={(event) => sharedMenu(event, entry)} />
+<div class="start" ondragover={(event) => event.preventDefault()} ondrop={dropFiles}>
+  <nav class="sidebar" aria-label="Groups">
+    <button class="chrome-row" class:on={group === null} onclick={() => (group = null)}>All boards</button>
+    {#each groups as { name, boards: inside } (name)}
+      <div class="group" transition:fly={{ x: -8, duration: 150 }}>
+        <button class="chrome-row" class:on={group === name} onclick={() => (group = name)} oncontextmenu={(event) => groupMenu(event, name, inside.map((board) => board.id))}>
+          {name}<span class="count">{inside.length}</span>
+        </button>
+        {#each inside as board (board.id)}
+          <button class="chrome-row board" animate:flip={{ duration: 200 }} onclick={() => onopen(board.id)}>{board.id}</button>
         {/each}
       </div>
-    </section>
-  {/if}
+    {/each}
+  </nav>
 
-  {#if home.kind === 'browser'}
-    <label class="import">
-      {#if importing}<span class="spinner"></span> Importing…{:else}Import .canvas, images, fonts{/if}
-      <input type="file" multiple onchange={(event) => importChosen([...(event.currentTarget.files ?? [])])} />
-    </label>
-  {/if}
+  <main>
+    <header>
+      <h1>{group ?? 'Boards'}</h1>
+      {#if home.kind === 'folder'}<span class="muted">{home.root.name}</span>{/if}
+      <button class="switch" onclick={onswitch}>Switch</button>
+    </header>
 
-  {#if message}<p class="message">{message}</p>{/if}
-</main>
+    {#if home.kind === 'browser'}
+      <p class="note">These boards live only in this browser. Right-click one to export a copy.</p>
+    {/if}
+
+    {#key group}
+    <div class="grid" in:fly={{ y: 8, duration: 200 }}>
+      {#if loading}
+        {#each [0, 1, 2] as at (at)}<div class="skeleton tile"></div>{/each}
+      {/if}
+      {#each shownBoards as board (board.id)}
+        <div animate:flip={{ duration: 200 }}>
+        <BoardTile
+          label={board.id}
+          canvas={board.canvas}
+          tag={group === null ? (groupOfBoard(board) ?? undefined) : undefined}
+          renaming={renaming === board.id}
+          onopen={() => onopen(board.id)}
+          onmenu={(event) => tileMenu(event, board)}
+          onrename={(name) => rename(board.id, name)}
+        />
+        </div>
+      {/each}
+      {#if !loading}<BoardTile label="New board" onopen={create} />{/if}
+    </div>
+    {/key}
+
+    {#if shared.length > 0}
+      <section class="shared">
+        <h2>Shared with you</h2>
+        <div class="grid">
+          {#each shared as { entry, canvas } (entry.id)}
+            <BoardTile label={entry.edit ? entry.board : `${entry.board} (view)`} {canvas} onopen={() => openShared(entry)} onmenu={(event) => sharedMenu(event, entry)} />
+          {/each}
+        </div>
+      </section>
+    {/if}
+
+    {#if home.kind === 'browser'}
+      <label class="import">
+        {#if importing}<span class="spinner"></span> Importing…{:else}Import .canvas, images, fonts{/if}
+        <input type="file" multiple onchange={(event) => importChosen([...(event.currentTarget.files ?? [])])} />
+      </label>
+    {/if}
+
+    {#if message}<p class="message">{message}</p>{/if}
+  </main>
+</div>
 
 {#if menu}
   <ContextMenu {...menu} onclose={() => (menu = null)} />
 {/if}
 
+{#if filing}
+  {@const { ids } = filing}
+  <NamePrompt x={filing.x} y={filing.y} hint="Group" value={filing.value} onname={(name) => void file(ids, name)} onclose={() => (filing = null)} />
+{/if}
+
 <style>
   .start {
     display: flex;
+    min-height: 100%;
+  }
+  .sidebar {
+    display: flex;
+    flex-direction: column;
+    flex-shrink: 0;
+    gap: var(--space-4);
+    width: 14em;
+    padding: var(--space-6) var(--space-3);
+    box-sizing: border-box;
+    border-right: 1px solid var(--edge);
+    background: var(--surface);
+  }
+  .sidebar .group {
+    display: flex;
+    flex-direction: column;
+    gap: 2px;
+  }
+  .sidebar .chrome-row {
+    justify-content: space-between;
+  }
+  .sidebar .board {
+    padding-left: var(--space-6);
+    color: var(--muted);
+  }
+  .sidebar .board:hover {
+    color: var(--fg);
+  }
+  .count {
+    color: var(--muted);
+  }
+  main {
+    display: flex;
+    flex: 1;
     flex-direction: column;
     gap: var(--space-6);
-    min-height: 100%;
+    min-width: 0;
     padding: var(--space-6);
     box-sizing: border-box;
   }

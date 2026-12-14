@@ -103,4 +103,41 @@ test('an inner board hangs under its parent and leaves the top level', () => {
 test('a /s/ link names the board it opens', () => {
   assert.equal(boardOfLink('/s/untitled_inner%20test'), 'untitled_inner test');
   assert.equal(boardOfLink('https://jsoncanvas.org'), null);
+  assert.equal(boardOfLink('https://example.com/100%'), null);
+  assert.equal(boardOfLink('#/100%', 'http://localhost:5199'), null);
+  assert.equal(boardOfLink('http://localhost:5199/#/B', 'http://localhost:5199'), 'B');
+  assert.equal(boardOfLink('#/my%20board', 'http://localhost:5199'), 'my board');
+  assert.equal(boardOfLink('http://elsewhere.test/#/B', 'http://localhost:5199'), null);
+  assert.equal(boardOfLink('http://localhost:5199/?share=x#edit=y', 'http://localhost:5199'), null);
+});
+
+test('a style paints a node until the node says otherwise', async () => {
+  const { styled, withStyle, lookSlot, withLookSlot } = await import('../src/canvas/style.ts');
+  const styles = [{ name: 'ghost', color: '3', colorOpacity: 0 }];
+
+  assert.deepEqual(styled({ id: 'a', style: 'ghost' }, styles), { color: '3', colorOpacity: 0, id: 'a', style: 'ghost' });
+  assert.equal(styled({ style: 'ghost', color: '1' }, styles).color, '1');
+  assert.deepEqual(withStyle({ id: 'a', color: '1', colorHex: '#fff', textColorOpacity: 40 }, 'ghost'), { id: 'a', style: 'ghost' });
+  assert.equal(lookSlot(styles[0], 'color', 2), null);
+  assert.deepEqual(withLookSlot(styles[0], 'color', 5), { name: 'ghost', color: '5' });
+  assert.deepEqual(withLookSlot({ name: 'half', color: '1', colorOpacity: 40 }, 'color', 3), { name: 'half', color: '3', colorOpacity: 40 });
+});
+
+test('following links grows the trail and going back cuts it', async () => {
+  const { walked } = await import('../src/start/spaces.ts');
+
+  assert.deepEqual(walked(['a', 'b'], 'c'), ['a', 'b', 'c']);
+  assert.deepEqual(walked(['a', 'b', 'c'], 'a'), ['a']);
+});
+
+test('boards with a group gather under it', async () => {
+  const { groupOf, withGroup } = await import('../src/canvas/parent.ts');
+  const { byGroup } = await import('../src/start/boardTree.ts');
+  const work = withGroup({ nodes: [], edges: [], extboard: { parent: 'p' } }, 'work');
+
+  assert.deepEqual(work.extboard, { parent: 'p', group: 'work' });
+  assert.deepEqual(withGroup(work, null).extboard, { parent: 'p' });
+
+  const grouped = byGroup([{ id: 'a', canvas: work }, { id: 'b', canvas: { nodes: [], edges: [] } }], (board) => groupOf(board.canvas));
+  assert.deepEqual(grouped.map((group) => [group.name, group.boards.map((board) => board.id)]), [['work', ['a']]]);
 });

@@ -1,6 +1,6 @@
 import { rev, format, validate, untitled, childOf, innerId, isSpaceId, reparented } from '../core.ts';
 import type { Canvas } from '../canvas/types.ts';
-import { parentOf } from '../canvas/parent.ts';
+import { parentOf, withGroup } from '../canvas/parent.ts';
 import { readFile, writeFile, fileExists, listFileNames, removeFile } from './files.ts';
 
 export interface StoredBoard {
@@ -122,6 +122,10 @@ export async function renameBoard(root: FileSystemDirectoryHandle, from: string,
     const moved = reparented((await readBoard(root, child)).canvas, from, to);
     if (moved) await writeBoard(root, child, moved);
   }
+}
+
+export async function moveToGroup(root: FileSystemDirectoryHandle, id: string, group: string | null): Promise<void> {
+  await writeBoard(root, id, withGroup((await readBoard(root, id)).canvas, group));
 }
 
 // The boards made inside it go too, rather than surfacing as orphans at the top level.

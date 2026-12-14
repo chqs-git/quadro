@@ -39,6 +39,26 @@ export const outlineColor = (item: Styled): string | undefined => namedColor(ite
 
 export const textColor = (item: Styled): string | undefined => namedColor(item, 'textColor');
 
+const PAINT_KEYS = ['color', 'outlineColor', 'textColor'];
+export const LOOK_KEYS = [...PAINT_KEYS.flatMap((key) => [key, `${key}Hex`, `${key}Opacity`]), 'colorTint'];
+
+// The node's own keys win over its style's.
+export function styled<T extends Styled>(item: T, styles: readonly { name: string }[]): T {
+  const style = styles.find((style) => style.name === item.style);
+  if (!style) return item;
+
+  const { name: _name, ...look } = style;
+
+  return { ...look, ...item };
+}
+
+// A style replaces the node's own colours, so picking one is all it takes to see it.
+export function withStyle<T extends Styled>(item: T, name: string | undefined): T {
+  const bare = Object.fromEntries(Object.entries(item).filter(([key]) => !LOOK_KEYS.includes(key))) as T;
+
+  return withKey(bare, 'style', name, undefined);
+}
+
 export const STROKE_WEIGHTS = [1, 2, 3] as const;
 export const MID_STROKE = 2;
 export const DASHES = ['solid', 'dashed', 'dotted'] as const;
@@ -88,4 +108,24 @@ export const withTextColor = <T extends Styled>(item: T, color: string | undefin
 export const withFontRole = <T extends Styled>(item: T, role: number): T => withKey(item, 'font', FONT_ROLES[role], FONT_ROLES[0]);
 export const withAlign = <T extends Styled>(item: T, align: TextAlign): T => withKey(item, 'textAlign', align, 'left');
 export const withVerticalAlign = <T extends Styled>(item: T, align: VerticalAlign): T => withKey(item, 'verticalAlign', align, 'start');
+export const ROUTES = ['curved', 'square'] as const;
+export type Route = (typeof ROUTES)[number];
+export const route = (item: Styled): Route => (item.route === 'square' ? 'square' : 'curved');
+export const withRoute = <T extends Styled>(item: T, to: Route): T => withKey(item, 'route', to, 'curved');
 export const withDash = <T extends Styled>(item: T, line: string): T => withKey(item, 'lineStyle', line, 'solid');
+
+// Where a style paints from: a palette slot, `null` for nothing at all, `'hex'` for a colour of its own.
+export function lookSlot(look: Styled, key: string, fallback: number): number | null | 'hex' {
+  if (opacityOf(look, key) === 0) return null;
+  if (typeof look[key] !== 'string') return fallback;
+
+  return /^\d+$/.test(look[key]) ? Number(look[key]) : 'hex';
+}
+
+// A translucent colour keeps its opacity across a new slot; only 'none' comes back to full.
+export function withLookSlot<T extends Styled>(look: T, key: string, slot: number | null): T {
+  const painted = withKey(withKey(look, hexKey(key), undefined, undefined), key, slot === null ? undefined : String(slot), undefined);
+  const opacity = slot === null ? 0 : opacityOf(look, key) === 0 ? FULL_OPACITY : opacityOf(look, key);
+
+  return withOpacity(painted, key, opacity);
+}

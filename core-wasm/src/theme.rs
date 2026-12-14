@@ -1,4 +1,4 @@
-use extboard_core::{Fonts, PRESETS, Theme};
+use extboard_core::{Fonts, PRESETS, Style, Theme};
 use serde_json::json;
 use wasm_bindgen::prelude::*;
 
@@ -19,6 +19,7 @@ pub fn theme(canvas_json: &str) -> Result<String, JsError> {
         "colors": canvas.theme().colors,
         "fonts": text_fonts,
         "library": fonts.library,
+        "styles": canvas.styles(),
     })
     .to_string())
 }
@@ -34,6 +35,7 @@ pub fn theme_panel(canvas_json: &str) -> Result<String, JsError> {
         "presets": presets,
         "saved": canvas.themes(),
         "fonts": canvas.fonts(),
+        "styles": canvas.styles(),
     })
     .to_string())
 }
@@ -67,5 +69,13 @@ pub fn set_fonts(canvas_json: &str, fonts_json: &str) -> Result<String, JsError>
     let mut canvas = parse_canvas(canvas_json)?;
     let fonts: Fonts = parse(fonts_json)?;
     canvas.set_fonts(&fonts);
+    Ok(canvas.to_pretty_string())
+}
+
+#[wasm_bindgen]
+pub fn set_styles(canvas_json: &str, styles_json: &str) -> Result<String, JsError> {
+    let mut canvas = parse_canvas(canvas_json)?;
+    let styles: Vec<Style> = parse(styles_json)?;
+    canvas.set_styles(&styles);
     Ok(canvas.to_pretty_string())
 }

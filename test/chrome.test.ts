@@ -7,7 +7,7 @@ import { pasteNodes, restack, setShape, setSides, ungroup } from '../src/canvas/
 import { SHAPES, SQUARE, customPath, ignoredMarkup, keepShape, pathOf, pathProblem, savedShapes, shapeOf } from '../src/canvas/shapes.ts';
 import { withAlign, withFontRole, withOutlineColor, withPaint, withStrokeWidth } from '../src/canvas/style.ts';
 import { paint } from '../src/canvas/paint.ts';
-import { alphaOf, clampHex, hexToHsva, hsvaToHex, withAlpha, dirty, fontOf, named, resized, roleName, withFont, withFontAdded, withoutFont } from '../src/canvas/palette.ts';
+import { alphaOf, clampHex, hexToHsva, hsvaToHex, withAlpha, dirty, fontOf, named, resized, withFont, withFontAdded, withoutFont } from '../src/canvas/palette.ts';
 import { crumbs, doorText, mapFit, shownName } from '../src/start/spaces.ts';
 import { fitted } from '../src/board/drop.ts';
 import { refusal } from '../src/board/vars.ts';
@@ -184,7 +184,6 @@ test('a palette grows by its last colour between five and twenty', () => {
   assert.equal(alphaOf('#12345680'), 50);
   for (const hex of ['#000000', '#ffffff', '#ff7070', '#12345680', '#00ff0000']) assert.equal(hsvaToHex(hexToHsva(hex)), hex);
   assert.equal(hsvaToHex({ hue: 120, saturation: 1, value: 1, alpha: 100 }), '#00ff00');
-  assert.equal(roleName(6), 'accent-c');
 });
 
 test('a dropped font goes back to the default with the roles that held it', () => {
@@ -195,8 +194,9 @@ test('a dropped font goes back to the default with the roles that held it', () =
   assert.equal(fontOf(withoutFont(fonts, 'fonts/pixel.ttf'), 1), null);
 });
 
-test('a deep path keeps its root and its last two, each by its own name', () => {
-  assert.deepEqual(crumbs(5), [0, null, 3, 4]);
+test('a deep path keeps its root and its last, each by its own name', () => {
+  assert.deepEqual(crumbs(5), [0, null, 4]);
+  assert.deepEqual(crumbs(3), [0, 1, 2]);
   assert.deepEqual(crumbs(2), [0, 1]);
 
   const path = ['home', 'home_notes', 'home_notes_a_b', 'kitchen'];

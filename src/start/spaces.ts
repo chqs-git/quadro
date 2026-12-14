@@ -1,8 +1,14 @@
 import type { CanvasNode, Rect } from '../canvas/types.ts';
 
-// Like a folder path, as indices into it: the root, `null` for the gap past three, then the last two.
-export const crumbs = (length: number): (number | null)[] =>
-  length <= 3 ? Array.from({ length }, (_, at) => at) : [0, null, length - 2, length - 1];
+// As indices into the path: all of it up to three, past that the root, `null` for the gap, and the last.
+export const crumbs = (length: number): (number | null)[] => (length <= 3 ? Array.from({ length }, (_, at) => at) : [0, null, length - 1]);
+
+// The boards walked through to reach `id`; going back to one cuts the trail there.
+export function walked(trail: readonly string[], id: string): string[] {
+  const at = trail.indexOf(id);
+
+  return at === -1 ? [...trail, id] : trail.slice(0, at + 1);
+}
 
 // A board by the name it was given: its id less its parent's `<parent>_`.
 export function shownName(path: readonly string[], at: number): string {

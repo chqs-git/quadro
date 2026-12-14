@@ -17,18 +17,21 @@
     boardId: string;
     readOnly?: boolean;
     onclose: () => void;
-    onopenboard: (id: string) => void;
+    trail?: string[];
+    onopenboard: (id: string, from: string[]) => void;
     oncopy?: () => void;
   }
 
-  let { home, boardId, readOnly = false, onclose, onopenboard, oncopy }: Props = $props();
+  let { home, boardId, readOnly = false, trail = [], onclose, onopenboard, oncopy }: Props = $props();
 
   const CODE_FONT_ROLE = 1;
 
   let session = $state<BoardSession | null>(null);
   let theme = $state<BoardTheme | null>(null);
   let dataVars = $state<Record<string, unknown>>({});
-  let path = $state<string[]>([]);
+  let parents = $state<string[]>([]);
+  // Walked here through links, the crumbs are the walk; opened directly, the board's parents.
+  const path = $derived(trail.length > 1 && trail.at(-1) === boardId ? trail : parents);
   let notice = $state('');
 
   // A notice given a lifetime leaves on its own, unless something newer has replaced it.
@@ -51,7 +54,7 @@
       })
       .catch((reason: Error) => (error = reason.message));
 
-    boardPath(home.root, boardId).then((found) => !cancelled && (path = found));
+    boardPath(home.root, boardId).then((found) => !cancelled && (parents = found));
 
     return () => {
       cancelled = true;
@@ -127,7 +130,7 @@
         {path}
         agents={home.kind === 'folder' && !readOnly}
         onboards={onclose}
-        {onopenboard}
+        onopenboard={(id, from = path) => onopenboard(id, from)}
         ondownload={download}
         onimport={importChosen}
         {oncopy}

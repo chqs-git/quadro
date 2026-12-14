@@ -1,7 +1,7 @@
 <script lang="ts">
   import type { Canvas } from '../canvas/types.ts';
-  import { paint, PRIMARY, SECONDARY } from '../canvas/paint.ts';
-  import { opacityOf, outlineColor } from '../canvas/style.ts';
+  import { paint, tinted, PRIMARY, SECONDARY } from '../canvas/paint.ts';
+  import { opacityOf, outlineColor, styled } from '../canvas/style.ts';
   import { resolveTheme } from '../core.ts';
   import { slotVariables } from '../board/theme.ts';
   import { mapFit } from './spaces.ts';
@@ -10,16 +10,19 @@
     label: string;
     canvas?: Canvas;
     renaming?: boolean;
+    // The group it belongs to, shown on the tile.
+    tag?: string;
     onopen: () => void;
     onmenu?: (event: MouseEvent) => void;
     onrename?: (name: string | null) => void;
   }
 
-  let { label, canvas, renaming = false, onopen, onmenu, onrename }: Props = $props();
+  let { label, canvas, renaming = false, tag, onopen, onmenu, onrename }: Props = $props();
 
   const TILE = 200;
 
-  const colors = $derived(canvas ? resolveTheme(canvas).colors : []);
+  const theme = $derived(canvas ? resolveTheme(canvas) : null);
+  const colors = $derived(theme?.colors ?? []);
   const place = $derived(canvas ? mapFit(canvas.nodes, TILE) : null);
 
   function finish(event: KeyboardEvent & { currentTarget: HTMLInputElement }): void {
@@ -39,18 +42,20 @@
       <span class="map" style={slotVariables(colors)}>
         {#each canvas.nodes as node (node.id)}
           {@const at = place(node)}
+          {@const look = styled(node, theme?.styles ?? [])}
           <span
             class="box"
             style:left="{at.x}px"
             style:top="{at.y}px"
             style:width="{Math.max(1, at.width)}px"
             style:height="{Math.max(1, at.height)}px"
-            style:background={paint(node.color, SECONDARY, colors.length, node.colorHex, opacityOf(node, 'color'))}
-            style:border-color={paint(outlineColor(node), PRIMARY, colors.length, node.outlineColorHex, opacityOf(node, 'outlineColor'))}
+            style:background={tinted(paint(look.color, SECONDARY, colors.length, look.colorHex, opacityOf(look, 'color')), look.colorTint, colors.length)}
+            style:border-color={paint(outlineColor(look), PRIMARY, colors.length, look.outlineColorHex, opacityOf(look, 'outlineColor'))}
           ></span>
         {/each}
       </span>
     {/if}
+    {#if tag}<span class="tag">{tag}</span>{/if}
     {#if !renaming}<span class="name">{label}</span>{/if}
   </button>
   {#if renaming}
@@ -103,6 +108,16 @@
     background: color-mix(in srgb, var(--bg) 85%, transparent);
     color: var(--fg);
     font-size: var(--text);
+  }
+  .tag {
+    position: absolute;
+    top: var(--space-2);
+    left: var(--space-2);
+    padding: 2px var(--space-2);
+    border-radius: var(--radius-s);
+    background: color-mix(in srgb, var(--bg) 85%, transparent);
+    color: var(--muted);
+    font-size: var(--text-s);
   }
   .new .open {
     align-items: center;

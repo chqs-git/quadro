@@ -4,6 +4,7 @@
   import StartScreen from './start/StartScreen.svelte';
   import BoardView from './board/BoardView.svelte';
   import SharedBoard from './start/SharedBoard.svelte';
+  import { walked } from './start/spaces.ts';
 
   type AppState = { state: 'restoring' } | Restored;
 
@@ -17,9 +18,20 @@
     return id.length > 0 ? id : null;
   }
 
-  const openBoard = (id: string | null): void => {
+  // Each history entry keeps the trail it was reached by, so back, forward and reload all find theirs.
+  const trailOfEntry = (): string[] => (Array.isArray(history.state?.trail) ? history.state.trail : []);
+  let trail: string[] = $state(trailOfEntry());
+
+  // The trail lands with the board, on hashchange, so the board being left never sees the next one's.
+  const openBoard = (id: string | null, from: string[] = []): void => {
     location.hash = id ? `/${encodeURIComponent(id)}` : '';
+    history.replaceState({ ...history.state, trail: id ? walked(from, id) : [] }, '');
   };
+
+  function followHash(): void {
+    boardId = boardFromHash();
+    trail = trailOfEntry();
+  }
 
   const useHome = (home: Home): void => {
     app = { state: 'open', home };
@@ -41,7 +53,7 @@
   });
 </script>
 
-<svelte:window onhashchange={() => (boardId = boardFromHash())} />
+<svelte:window onhashchange={followHash} />
 
 {#if shareId !== null}
   <SharedBoard id={shareId} />
@@ -49,7 +61,7 @@
   <main class="loading"><span class="spinner"></span></main>
 {:else if app.state === 'open' && boardId}
   {#key `${app.home.root.name}/${boardId}`}
-    <BoardView home={app.home} {boardId} readOnly={new URLSearchParams(location.search).has('readonly')} onclose={() => openBoard(null)} onopenboard={openBoard} />
+    <BoardView home={app.home} {boardId} {trail} readOnly={new URLSearchParams(location.search).has('readonly')} onclose={() => openBoard(null)} onopenboard={openBoard} />
   {/key}
 {:else if app.state === 'open'}
   <StartScreen home={app.home} onopen={openBoard} onswitch={switchHome} />

@@ -1,8 +1,15 @@
 import initWasm, * as wasm from '../core-wasm/pkg/core_wasm.js';
 import type { Canvas, Rect, Side } from './canvas/types.ts';
 
+// A node's look by name: the same style keys a node carries.
+export interface Style {
+  name: string;
+  [key: string]: unknown;
+}
+
 export interface ResolvedTheme {
   colors: string[];
+  styles: Style[];
   fonts: (string | null)[];
   library: string[];
 }
@@ -36,7 +43,24 @@ export const isImage = (file: string): boolean => wasm.is_image(file);
 
 export const isSpaceId = (id: string): boolean => wasm.is_space_id(id);
 
-export const boardOfLink = (href: string): string | null => wasm.space_path(decodeURI(href)) ?? null;
+// A malformed escape (a stray `%`) is no board, not a crash.
+export function boardOfLink(href: string, origin: string | undefined = globalThis.location?.origin): string | null {
+  try {
+    return wasm.space_path(decodeURI(href)) ?? appBoard(href, origin);
+  } catch {
+    return null;
+  }
+}
+
+// This app's own address for a board, pasted in: `<origin>/#/<board>`.
+function appBoard(href: string, origin: string | undefined): string | null {
+  if (!origin || !URL.canParse(href, origin)) return null;
+
+  const url = new URL(href, origin);
+  const id = url.origin === origin && url.hash.startsWith('#/') ? decodeURIComponent(url.hash.slice(2)) : '';
+
+  return id && wasm.is_space_id(id) ? id : null;
+}
 
 export const untitled = (attempt: number): string => wasm.untitled(attempt);
 
@@ -75,6 +99,7 @@ export interface ThemePanelState {
   presets: Theme[];
   saved: Theme[];
   fonts: Fonts;
+  styles: Style[];
 }
 
 export const themePanel = (canvas: Canvas): ThemePanelState => JSON.parse(wasm.theme_panel(JSON.stringify(canvas)));
@@ -92,6 +117,9 @@ export const freshThemeName = (canvas: Canvas, from: string): string => wasm.fre
 
 export const setFonts = (canvas: Canvas, fonts: Fonts): Canvas =>
   JSON.parse(wasm.set_fonts(JSON.stringify(canvas), JSON.stringify(fonts)));
+
+export const setStyles = (canvas: Canvas, styles: Style[]): Canvas =>
+  JSON.parse(wasm.set_styles(JSON.stringify(canvas), JSON.stringify(styles)));
 
 const rectList = (rect: Rect): Float64Array => Float64Array.of(rect.x, rect.y, rect.width, rect.height);
 

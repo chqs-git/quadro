@@ -18,3 +18,19 @@ export function boardTree(boards: readonly ListedBoard[]): BoardBranch[] {
 
   return boards.filter(isRoot).map((board) => branch(board.id, new Set([board.id])));
 }
+
+export interface Group<T> {
+  name: string;
+  boards: T[];
+}
+
+// The start screen's sidebar: one list per group, in name order.
+export function byGroup<T>(boards: readonly T[], groupOf: (board: T) => string | null): Group<T>[] {
+  const named = new Map<string, T[]>();
+  for (const board of boards) {
+    const name = groupOf(board);
+    if (name) named.set(name, [...(named.get(name) ?? []), board]);
+  }
+
+  return [...named].sort(([a], [b]) => a.localeCompare(b)).map(([name, inside]) => ({ name, boards: inside }));
+}

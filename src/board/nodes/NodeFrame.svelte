@@ -11,8 +11,8 @@
   import type { Snippet } from 'svelte';
   import { Handle, NodeResizer, Position } from '@xyflow/svelte';
   import type { CanvasNode, Side } from '../../canvas/types.ts';
-  import { paint, PRIMARY, SECONDARY, TEXT } from '../../canvas/paint.ts';
-  import { strokeScale, dashPattern, outlineColor, textColor, fontRole, textAlign, opacityOf } from '../../canvas/style.ts';
+  import { paint, tinted, PRIMARY, SECONDARY, TEXT } from '../../canvas/paint.ts';
+  import { strokeScale, dashPattern, outlineColor, textColor, fontRole, textAlign, opacityOf, styled } from '../../canvas/style.ts';
   import { fitTransform, pathOf } from '../../canvas/shapes.ts';
   import { sidesPolygon } from '../../core.ts';
   import type { Visual } from '../../script/api.ts';
@@ -49,10 +49,11 @@
   const slotCount = $derived(board.theme.colors.length);
   const fade = (color: string): string =>
     translucent ? `color-mix(in srgb, ${color} ${TRANSLUCENT_PERCENT}%, transparent)` : color;
-  const fill = $derived(bare ? 'none' : fade(paint(node.color, SECONDARY, slotCount, node.colorHex, opacityOf(node, 'color'))));
-  const hasOutline = $derived(!bare || outlineColor(node) !== undefined);
-  const outline = $derived(hasOutline ? fade(paint(outlineColor(node), PRIMARY, slotCount, node.outlineColorHex, opacityOf(node, 'outlineColor'))) : 'none');
-  const ink = $derived(paint(textColor(node), TEXT, slotCount, node.textColorHex, opacityOf(node, 'textColor')));
+  const look = $derived(styled(node, board.theme.styles));
+  const fill = $derived(bare ? 'none' : fade(tinted(paint(look.color, SECONDARY, slotCount, look.colorHex, opacityOf(look, 'color')), look.colorTint, slotCount)));
+  const hasOutline = $derived(!bare || outlineColor(look) !== undefined);
+  const outline = $derived(hasOutline ? fade(paint(outlineColor(look), PRIMARY, slotCount, look.outlineColorHex, opacityOf(look, 'outlineColor'))) : 'none');
+  const ink = $derived(paint(textColor(look), TEXT, slotCount, look.textColorHex, opacityOf(look, 'textColor')));
   const stroke = $derived(OUTLINE_WIDTH * strokeScale(node));
   const font = $derived(fontOfRole(board.theme, fontRole(node)));
   const symbol = $derived(pathOf(node));

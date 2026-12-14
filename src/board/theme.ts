@@ -1,4 +1,4 @@
-import type { ResolvedTheme } from '../core.ts';
+import type { ResolvedTheme, Style } from '../core.ts';
 import { bytesOf } from '../storage/assets.ts';
 import { isFontFile } from '../storage/transfer.ts';
 import { DEFAULT_FONT } from '../canvas/palette.ts';
@@ -7,6 +7,7 @@ export interface BoardTheme {
   colors: string[];
   fonts: (string | null)[];
   pixelFonts: ReadonlySet<string>;
+  styles: Style[];
 }
 
 const PIXEL_FONT_BYTES = 75 * 1024;
@@ -30,7 +31,7 @@ export async function loadBoardTheme(root: FileSystemDirectoryHandle, resolved: 
   await Promise.all(files.map((path) => loadFontFile(root, path).catch((error) => console.warn('font', path, error))));
   const pixelFonts = new Set(files.filter((path) => (loadedFontBytes.get(path) ?? Infinity) < PIXEL_FONT_BYTES));
 
-  return { colors: resolved.colors, fonts: resolved.fonts, pixelFonts };
+  return { colors: resolved.colors, fonts: resolved.fonts, pixelFonts, styles: resolved.styles };
 }
 
 export const fontStack = (name: string | null | undefined): string =>

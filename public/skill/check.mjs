@@ -28,6 +28,36 @@ export function themeColors(canvas) {
   return PRESETS[name] ?? PRESETS['tokyo-night-dark'];
 }
 
+// Mirrors extboard core's default_styles: built from the palette, an accent style per accent slot.
+const ACCENT_TINT = 20;
+
+function defaultStyles(colors) {
+  const accents = [3, ...colors.keys()].filter((slot, at) => slot < colors.length && (at === 0 || slot >= 5));
+
+  return [
+    { name: 'default' },
+    { name: 'solid', color: '1', outlineColor: '1', textColor: '0' },
+    { name: 'muted', color: '2', outlineColor: '2' },
+    { name: 'transparent', colorOpacity: 0, outlineColorOpacity: 0 },
+    ...accents.map((slot, nth) => ({ name: nth === 0 ? 'accent' : `accent ${nth + 1}`, color: String(slot), colorTint: ACCENT_TINT, outlineColor: String(slot) })),
+  ];
+}
+
+// As core reads them: one style without a name and the whole list falls back; the first of a name wins.
+export function themeStyles(canvas) {
+  const styles = canvas.theme?.styles;
+  if (!Array.isArray(styles) || !styles.every((style) => typeof style?.name === 'string')) return defaultStyles(themeColors(canvas));
+
+  return styles.filter((style, at) => styles.findIndex((other) => other.name === style.name) === at);
+}
+
+// The node's own keys win over its style's.
+export function styled(node, styles) {
+  const { name: _name, ...look } = styles.find((style) => style.name === node.style) ?? {};
+
+  return { ...look, ...node };
+}
+
 const rgba = (color) => {
   const hex = /^#[0-9a-f]{3}$/i.test(color) ? color.replace(/[0-9a-f]/gi, '$&$&') : color;
   if (!/^#(?:[0-9a-f]{6}|[0-9a-f]{8})$/i.test(hex)) return { r: NaN, g: NaN, b: NaN, a: 1 };
@@ -71,9 +101,18 @@ export function contrast(a, b) {
   return (light + 0.05) / (dark + 0.05);
 }
 
+// Mirrors paint.ts's tinted: `colorTint` percent of the fill over the background, keeping the fill's own alpha.
+function fillOf(colors, node) {
+  const fill = resolve(colors, node, 'color', SECONDARY);
+  const tint = node.colorTint;
+  if (typeof tint !== 'number' || tint < 0 || tint >= 100) return fill;
+
+  return { ...over({ ...fill, a: tint / 100 }, rgba(colors[BACKGROUND])), a: fill.a };
+}
+
 export function nodeContrast(colors, node) {
   const board = rgba(colors[BACKGROUND]);
-  const behind = node.verticalAlign === 'bottom' ? board : over(resolve(colors, node, 'color', SECONDARY), board);
+  const behind = node.verticalAlign === 'bottom' ? board : over(fillOf(colors, node), board);
 
   return contrast(over(resolve(colors, node, 'textColor', TEXT), behind), behind);
 }
@@ -192,20 +231,22 @@ export function textFit(node) {
 
 export function check(canvas, ids = []) {
   const colors = themeColors(canvas);
+  const styles = themeStyles(canvas);
   const nodes = (canvas.nodes ?? []).filter((node) => ids.length === 0 || ids.includes(node.id));
+  const edgeIds = new Set((canvas.edges ?? []).map((edge) => edge.id));
   const missing = ids
-    .filter((id) => !nodes.some((node) => node.id === id && node.type === 'text'))
+    .filter((id) => !edgeIds.has(id) && !nodes.some((node) => node.id === id && node.type === 'text'))
     .map((id) => ({ id, text: '', contrast: NaN, fill: 0, neededWidth: 0, neededHeight: 0, issues: ['no text node has this id'] }));
 
   return nodes
     .filter((node) => node.type === 'text')
     .map((node) => {
-      const ratio = nodeContrast(colors, node);
+      const ratio = nodeContrast(colors, styled(node, styles));
       const fit = textFit(node);
       const issues = [];
       const caption = node.verticalAlign === 'bottom';
       if (!Number.isFinite(ratio)) issues.push('a colour is not #rgb or #rrggbb, so contrast is unknown');
-      if (ratio < MIN_CONTRAST) issues.push(`contrast ${ratio.toFixed(2)}:1 is under ${MIN_CONTRAST}:1, change textColor or color`);
+      if (ratio < MIN_CONTRAST) issues.push(`contrast ${ratio.toFixed(2)}:1 is under ${MIN_CONTRAST}:1, pick another style or change its colours in the theme`);
       if (fit.neededWidth > node.width) issues.push(`a word is wider than the node: width to ${fit.neededWidth}`);
       if (fit.fill > 1 && !caption) issues.push(`text overflows: height to ${fit.neededHeight} or width up`);
       if (fit.fill < SPARSE && !caption && (node.text ?? '').trim()) issues.push(`mostly empty: height could be ${fit.neededHeight}`);
@@ -213,6 +254,35 @@ export function check(canvas, ids = []) {
       return { id: node.id, text: (node.text ?? '').slice(0, 40).replace(/\n/g, ' '), contrast: Number(ratio.toFixed(2)), ...fit, fill: Math.round(fit.fill * 100), issues };
     })
     .concat(missing);
+}
+
+const centre = (node) => ({ x: node.x + node.width / 2, y: node.y + node.height / 2 });
+
+// Whether leaving `node` from `side` heads toward `other` rather than back across `node`.
+function faces(node, side, other) {
+  const { x, y } = centre(other);
+
+  return { top: y < node.y, bottom: y > node.y + node.height, left: x < node.x, right: x > node.x + node.width }[side] ?? true;
+}
+
+// A curve needs room to bend: ends on one side flatten it along the nodes, a side facing away loops it back through its node.
+export function checkEdges(canvas, ids = []) {
+  const nodes = new Map((canvas.nodes ?? []).map((node) => [node.id, node]));
+
+  return (canvas.edges ?? [])
+    .filter((edge) => ids.length === 0 || ids.includes(edge.id) || ids.includes(edge.fromNode) || ids.includes(edge.toNode))
+    .map((edge) => {
+      const [from, to] = [nodes.get(edge.fromNode), nodes.get(edge.toNode)];
+      const issues = [];
+      if (!from || !to) issues.push('an end names no node');
+      else if (edge.route !== 'square') {
+        if (edge.fromSide && edge.fromSide === edge.toSide) issues.push(`both ends on the ${edge.fromSide} side flatten the curve: set "route": "square"`);
+        else if ((edge.fromSide && !faces(from, edge.fromSide, to)) || (edge.toSide && !faces(to, edge.toSide, from)))
+          issues.push('an end leaves its node facing away from the other, so the curve loops back: set "route": "square" or pick sides that face each other');
+      }
+
+      return { id: edge.id, fromNode: edge.fromNode, toNode: edge.toNode, issues };
+    });
 }
 
 if (process.argv[1] && realpathSync(fileURLToPath(import.meta.url)) === realpathSync(process.argv[1])) {
@@ -227,5 +297,10 @@ if (process.argv[1] && realpathSync(fileURLToPath(import.meta.url)) === realpath
     console.log(`${flag} ${result.id} "${result.text}" contrast ${result.contrast}:1, ${result.fill}% full (${result.neededWidth}×${result.neededHeight} needed)`);
     for (const issue of result.issues) console.log(`    ${issue}`);
   }
-  process.exit(results.some((result) => result.issues.length > 0) ? 1 : 0);
+  const edges = checkEdges(JSON.parse(readFileSync(file, 'utf8')), ids);
+  for (const edge of edges.filter((edge) => edge.issues.length > 0)) {
+    console.log(`✗ edge ${edge.id} ${edge.fromNode} → ${edge.toNode}`);
+    for (const issue of edge.issues) console.log(`    ${issue}`);
+  }
+  process.exit([...results, ...edges].some((result) => result.issues.length > 0) ? 1 : 0);
 }
