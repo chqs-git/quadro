@@ -1,6 +1,6 @@
 import { freshId, validate } from '../core.ts';
 import { enclosingGroups, withDescendants } from './groups.ts';
-import { storedShape } from './shapes.ts';
+import { customPath, storedShape } from './shapes.ts';
 import type { Canvas, CanvasEdge, CanvasNode, Rect } from './types.ts';
 
 const sameRect = (node: CanvasNode, rect: Rect): boolean =>
@@ -160,9 +160,24 @@ function parsedNodes(json: string): CanvasNode[] {
   }
 }
 
-// Centred on `at`, under fresh ids; nothing at all for text that is not canvas nodes.
+const SVG_SIZE = 160;
+const VIEW_BOX = /viewBox\s*=\s*["'][^"']*?([\d.]+)[\s,]+([\d.]+)\s*["']/i;
+
+// Pasted svg markup becomes one shape node: its paths kept, the svg's size, fill and other attributes dropped.
+function svgNode(markup: string): CanvasNode | null {
+  const path = /<svg[\s>]/i.test(markup) ? customPath(markup) : null;
+  if (!path) return null;
+
+  const [, width, height] = VIEW_BOX.exec(markup)?.map(Number) ?? [0, 1, 1];
+  const scale = SVG_SIZE / Math.max(width, height) || 1;
+
+  return { id: '', type: 'text', text: '', shape: storedShape(path), x: 0, y: 0, width: Math.round(width * scale), height: Math.round(height * scale) };
+}
+
+// Centred on `at`, under fresh ids; nothing at all for text that is neither canvas nodes nor svg.
 export function pasteNodes(canvas: Canvas, json: string, at: { x: number; y: number }): Added {
-  const nodes = parsedNodes(json);
+  const svg = svgNode(json);
+  const nodes = svg ? [svg] : parsedNodes(json);
   if (nodes.length === 0) return { canvas, ids: [] };
 
   const left = Math.min(...nodes.map((node) => node.x));

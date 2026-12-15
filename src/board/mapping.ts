@@ -2,7 +2,7 @@ import { MarkerType, type Edge, type InternalNode, type Node } from '@xyflow/sve
 import type { Canvas, CanvasEdge, CanvasNode, NodeType, Rect } from '../canvas/types.ts';
 import { enclosingGroups, depthOf, stackOrder } from '../canvas/groups.ts';
 import { paint, TEXT } from '../canvas/paint.ts';
-import { strokeScale, dashPattern, opacityOf } from '../canvas/style.ts';
+import { strokeScale, dashPattern, opacityOf, styled, hexKey } from '../canvas/style.ts';
 
 export interface NodeData extends Record<string, unknown> {
   node: CanvasNode;
@@ -46,13 +46,16 @@ export function toFlowNodes(canvas: Canvas, previous: readonly FlowNode[]): Flow
   });
 }
 
-export function toFlowEdges(canvas: Canvas, slotCount: number, previous: readonly FlowEdge[]): FlowEdge[] {
+export function toFlowEdges(canvas: Canvas, slotCount: number, styles: readonly { name: string }[], previous: readonly FlowEdge[]): FlowEdge[] {
   const selected = selectedIds(previous);
 
   return canvas.edges.map((edge) => {
-    const color = paint(edge.color, TEXT, slotCount, edge.colorHex, opacityOf(edge, 'color'));
+    const look = styled(edge, styles);
+    // A line is all outline, so a style draws it in its outline colour unless the edge names its own.
+    const key = edge.color === undefined && look.outlineColor !== undefined ? 'outlineColor' : 'color';
+    const color = paint(look[key], TEXT, slotCount, look[hexKey(key)], opacityOf(look, key));
     const marker = { type: MarkerType.ArrowClosed, color };
-    const dash = dashPattern(edge);
+    const dash = dashPattern(look);
 
     return {
       id: edge.id,
@@ -64,7 +67,7 @@ export function toFlowEdges(canvas: Canvas, slotCount: number, previous: readonl
       selected: selected.has(edge.id),
       markerEnd: edge.toEnd === 'none' ? undefined : marker,
       markerStart: edge.fromEnd === 'arrow' ? marker : undefined,
-      style: `stroke: ${color}; stroke-width: ${EDGE_WIDTH * strokeScale(edge)}px;${dash ? ` stroke-dasharray: ${dash};` : ''}`,
+      style: `stroke: ${color}; stroke-width: ${EDGE_WIDTH * strokeScale(look)}px;${dash ? ` stroke-dasharray: ${dash};` : ''}`,
       data: { edge },
     };
   });

@@ -74,7 +74,8 @@
 
   const nodeTypes: NodeTypes = { text: TextNode, file: FileNode, link: LinkNode, group: GroupNode };
   const edgeTypes: EdgeTypes = { canvas: CanvasEdge };
-  const NEW_NODE_SIZE = { width: 250, height: 60 };
+  const NEW_NODE_SIZE = { width: 160, height: 160 };
+  const DOOR_SIZE = { width: 250, height: 60 };
   const NEW_GROUP_SIZE = { width: 400, height: 300 };
   const GROUP_PADDING = 40;
   const NUDGE = { step: 1, far: 10 };
@@ -91,7 +92,7 @@
   const flow = useSvelteFlow();
   const readOnly = $derived(session.readOnly);
   let nodes: FlowNode[] = $state.raw(toFlowNodes(untrack(() => session.canvas), []));
-  let edges: FlowEdge[] = $state.raw(toFlowEdges(untrack(() => session.canvas), untrack(() => theme.colors.length), []));
+  let edges: FlowEdge[] = $state.raw(toFlowEdges(untrack(() => session.canvas), untrack(() => theme.colors.length), untrack(() => theme.styles), []));
   let freshNodeId: string | null = $state(null);
   let dropTargetId: string | null = $state(null);
   // Held ⌘ or Ctrl turns a left drag from a pan into drawing a node.
@@ -127,7 +128,7 @@
     const slotCount = theme.colors.length;
 
     nodes = toFlowNodes(canvas, untrack(() => nodes));
-    edges = toFlowEdges(canvas, slotCount, untrack(() => edges));
+    edges = toFlowEdges(canvas, slotCount, theme.styles, untrack(() => edges));
     untrack(() => layer.keep(new Set([...canvas.nodes, ...canvas.edges].map((item) => item.id))));
 
     if (reselect) {
@@ -490,7 +491,7 @@
   async function makeInnerBoard(name: string, at: { x: number; y: number }): Promise<boolean> {
     try {
       const id = await createInnerBoard(root, session.id, name);
-      createNode({ type: 'text', text: doorText(name, id), ...centredAt(at, NEW_NODE_SIZE) });
+      createNode({ type: 'text', text: doorText(name, id), ...centredAt(at, DOOR_SIZE) });
 
       return true;
     } catch (error) {

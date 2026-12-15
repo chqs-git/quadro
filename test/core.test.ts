@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
 import { readFileSync, readdirSync } from 'node:fs';
 import { join } from 'node:path';
-import { loadCoreSync, rev, format, validate, freshId } from '../src/core.ts';
+import { loadCoreSync, rev, format, validate, freshId, edgeEnds } from '../src/core.ts';
 import type { Canvas } from '../src/canvas/types.ts';
 
 const FIXTURES = '../extboard/crates/core/tests/fixtures';
@@ -46,4 +46,11 @@ test('a fresh id misses every id already taken', () => {
 
   assert.match(id, /^[0-9a-f]{16}$/);
   assert.ok(!canvas.nodes.some((node) => node.id === id));
+});
+
+test('an edge offset slides its end along the side, and a bad one keeps the midpoint', () => {
+  const [a, b] = [{ x: 0, y: 0, width: 100, height: 60 }, { x: 400, y: 0, width: 100, height: 60 }];
+
+  assert.deepEqual(edgeEnds(a, 'right', b, 'left', { from: 0.25, to: 1 }), { from: { x: 100, y: 15, side: 'right' }, to: { x: 400, y: 60, side: 'left' } });
+  assert.deepEqual(edgeEnds(a, 'top', b, undefined, { from: 2 }).from, { x: 50, y: 0, side: 'top' });
 });

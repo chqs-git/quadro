@@ -37,7 +37,11 @@
   const geometry = $derived.by(() => {
     if (!fromNode.current || !toNode.current || !data) return null;
 
-    const ends = edgeEnds(drawnRect(fromNode.current, source), data.edge.fromSide, drawnRect(toNode.current, target), data.edge.toSide);
+    const { edge } = data;
+    const ends = edgeEnds(drawnRect(fromNode.current, source), edge.fromSide, drawnRect(toNode.current, target), edge.toSide, {
+      from: edge.fromOffset,
+      to: edge.toOffset,
+    });
     const between = {
       sourceX: ends.from.x,
       sourceY: ends.from.y,

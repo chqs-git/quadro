@@ -123,15 +123,27 @@ export const setStyles = (canvas: Canvas, styles: Style[]): Canvas =>
 
 const rectList = (rect: Rect): Float64Array => Float64Array.of(rect.x, rect.y, rect.width, rect.height);
 
-export function edgeEnds(from: Rect, fromSide: Side | undefined, to: Rect, toSide: Side | undefined): EdgeEnds {
+export interface EdgeOffsets {
+  from?: unknown;
+  to?: unknown;
+}
+
+// A fraction along the side, from its top or left end; anything else keeps the midpoint.
+function alongSide(rect: Rect, side: Side, offset: unknown, midpoint: { x: number; y: number }): { x: number; y: number } {
+  if (typeof offset !== 'number' || !(offset >= 0 && offset <= 1)) return midpoint;
+
+  return side === 'top' || side === 'bottom' ? { x: rect.x + rect.width * offset, y: midpoint.y } : { x: midpoint.x, y: rect.y + rect.height * offset };
+}
+
+export function edgeEnds(from: Rect, fromSide: Side | undefined, to: Rect, toSide: Side | undefined, offsets: EdgeOffsets = {}): EdgeEnds {
   const resolvedFromSide = fromSide ?? (wasm.side_facing(rectList(from), rectList(to)) as Side);
   const resolvedToSide = toSide ?? (wasm.side_facing(rectList(to), rectList(from)) as Side);
 
   const [fromX, fromY, toX, toY] = wasm.edge_ends(rectList(from), resolvedFromSide, rectList(to), resolvedToSide);
 
   return {
-    from: { x: fromX, y: fromY, side: resolvedFromSide },
-    to: { x: toX, y: toY, side: resolvedToSide },
+    from: { ...alongSide(from, resolvedFromSide, offsets.from, { x: fromX, y: fromY }), side: resolvedFromSide },
+    to: { ...alongSide(to, resolvedToSide, offsets.to, { x: toX, y: toY }), side: resolvedToSide },
   };
 }
 
