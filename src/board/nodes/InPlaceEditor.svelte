@@ -17,8 +17,9 @@
     if (event.key === 'Escape' || finishesLine) event.currentTarget.blur();
   }
 
+  // A frame late: an edge label mounts inside the svg and is portalled out after, and focus there is lost.
   const focus = (element: HTMLElement): void => {
-    element.focus();
+    requestAnimationFrame(() => element.focus());
   };
 </script>
 

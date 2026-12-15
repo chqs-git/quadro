@@ -68,13 +68,36 @@ Without `styles` the theme offers `default`, `solid`, `muted`, `transparent`, an
 
 Theme slots: 0 background, 1 primary, 2 secondary, 3 accent, 4 text, 5+ more accents.
 
-Edges: `id`, `fromNode`, `toNode`, optional `fromSide`/`toSide` (`top right bottom left`), `fromEnd`/`toEnd` (`arrow`, `none`), `label`, `color`, `route` (`"square"` draws right angles with slightly rounded corners; use it when the ends face the same way, e.g. top to top, or when a side faces away from the other node; the checker flags both).
+## Edges
+
+`id`, `fromNode`, `toNode`, and optionally:
+
+| key | values |
+|---|---|
+| `fromSide`, `toSide` | `top right bottom left`; left out, the side facing the other node |
+| `fromOffset`, `toOffset` | 0–1 along the side, from its top or left end (default 0.5, the midpoint); give edges that share a side different offsets |
+| `fromEnd`, `toEnd` | `arrow`, `none` |
+| `label` | short text drawn on the line |
+| `style` | a theme style: the line takes its `outlineColor` (else `color`), `strokeWidth` and `lineStyle`; put those two keys in the style so every flow of a kind looks the same |
+| `route` | `"square"` draws right angles with slightly rounded corners; use it when the ends face the same way (top to top) or a side faces away from the other node; the checker flags both |
+
+Prefer a style over `color` on an edge, as for nodes: `{ "name": "flow", "outlineColor": "5", "lineStyle": "dashed" }`.
+
+## Geometry
+
+Enough to place things without guessing:
+
+- **Anchors** sit on the side at its offset. A curve leaves each end straight out of its side, its control point half the gap to the other end away (at least ~6√gap px when the other end is behind it), so it needs room in front of each side.
+- **A square route** steps 20 px out of each side, then turns at the middle.
+- **An edge label** is centred on the curve's midpoint (the corner or middle of a square route): 12 px UI sans, 2 px × 6 px padding, about 7 px per character plus 12, and 19 px tall, on the board's background.
+- **A group label** sits above the group's top-left corner, 20 px sans, about 28 px tall and 12 px per character. Keep anything else out of that strip: leave 40 px above a group, not just the gap you leave between nodes.
+- **A caption** (`verticalAlign: "bottom"`) hangs under its node, about 40 px per line, so leave that room below it and do not end an edge on its bottom side.
 
 ## Shapes
 
 Use shapes to say what a node *is* before anyone reads it: a decision is a diamond, storage is a cylinder, a person is a person. Put the label inside (`textAlign: "center"`, `verticalAlign: "center"`) or under it (`verticalAlign: "bottom"`).
 
-Built in, as `shape: "<name>"`: `decision`, `terminal`, `data`, `document`, `database`, `star`, `user`, `note`. No `shape` is a rectangle; `sides: 3` a triangle, `sides: 6` a hexagon.
+Built in, as `shape: "<name>"`: `decision`, `terminal`, `data`, `document`, `database`, `star`, `user`, `note`, and for architecture `queue` (a cylinder lying down), `topic` (a log of segments, for Kafka and other streams), `cloud`, `gateway` (an arch), `lock`, `gear`. No `shape` is a rectangle; `sides: 3` a triangle, `sides: 6` a hexagon.
 
 **Custom shapes and icons**: `shape` also takes SVG path data, e.g. `"M.5 0 1 1H0Z"`. The path is stretched to the node's box, filled and stroked with its style's `color` and `outlineColor`. Use it for icons (a cloud, a gear, an arrow, a heart): draw them as nodes rather than writing the word. Only `<path d>` counts; circles, rects and transforms are ignored, so convert them to path commands. Several subpaths in one `d` are fine. For detailed icons or illustrations, save an `.svg` in the board folder and add a `file` node.
 
@@ -88,12 +111,19 @@ Built in, as `shape: "<name>"`: `decision`, `terminal`, `data`, `document`, `dat
 
 ## Check before you finish
 
-`check.mjs` beside this file checks every text node's contrast and fit, using the board's own theme, and every edge whose curve has no room to bend (it says when to set `"route": "square"`). Run it after each edit and fix everything it lists:
+`check.mjs` beside this file checks, using the board's own theme:
+
+- every text node's contrast and fit;
+- nodes that overlap, sit across a group's border, or cover a group's label;
+- edges whose curve has no room to bend, that run through a node, whose label sits on a node or another label, that end on a caption, or that share an anchor point with another edge.
+
+Run it after each edit and fix everything it lists. With `--render`, it also draws the board to a PNG with the Chrome, Chromium or Edge already on the machine (or the one `CHROME_PATH` names): look at that image after every build, since the checker can't judge how the board reads.
 
 ```sh
-curl -fsSL <this site>/skill/check.mjs -o /tmp/quadro-check.mjs
-node /tmp/quadro-check.mjs board.canvas            # every text node and edge
-node /tmp/quadro-check.mjs board.canvas id1 id2    # just these nodes and edges, and the edges touching them
+curl -fsSL <this site>/skill/check.mjs -o quadro-check.mjs
+node quadro-check.mjs board.canvas                       # every node and edge
+node quadro-check.mjs board.canvas id1 id2               # just these, and the edges touching them
+node quadro-check.mjs board.canvas --render board.png    # and draw it
 ```
 
-Each node line gives the contrast ratio, how full the node is, and the width × height the text needs; each flagged edge says what to change. It exits 1 while anything is flagged. Sizes are estimated for the default font, so leave a little room.
+Each node line gives the contrast ratio, how full the node is, and the width × height the text needs; each flagged node or edge says what to change. It exits 1 while anything is flagged. Sizes are estimated for the default font, so leave a little room.

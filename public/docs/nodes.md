@@ -32,8 +32,9 @@ Any node also takes `color` (`"1"`–`"6"` or `"#rrggbb"`; a role like `"primary
 |---|---|
 | `id`, `fromNode`, `toNode` | needed; both nodes must exist |
 | `fromSide`, `toSide` | `"top"`, `"right"`, `"bottom"` or `"left"`; left out, the board picks |
+| `fromOffset`, `toOffset` | 0–1 along that side from its top or left end; left out, the midpoint |
 | `fromEnd`, `toEnd` | `"arrow"` or `"none"` |
-| `label`, `color` | optional |
+| `label`, `color`, `style` | optional; `style` names a theme style, drawn in its outline colour, width and dash |
 
 ### Example
 

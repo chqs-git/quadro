@@ -131,6 +131,15 @@ test('a paste lands centred on the cursor under fresh ids, and junk pastes nothi
   assert.deepEqual(pasteNodes(canvas, JSON.stringify({ id: 'z', type: 'text', x: 0, y: 0, width: 1, height: 1 }), { x: 0, y: 0 }).ids, []);
 });
 
+test('pasted svg markup becomes a shape node holding only its path', () => {
+  const canvas: Canvas = { nodes: [], edges: [] };
+  const markup = '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 12" height="24px" width="24px" fill="#e3e3e3"><path d="M2,2H22V10H2Z"/></svg>';
+  const pasted = pasteNodes(canvas, markup, { x: 0, y: 0 });
+
+  assert.deepEqual(pasted.canvas.nodes.map(({ id: _id, ...node }) => node), [{ type: 'text', text: '', shape: 'M2,2H22V10H2Z', x: -80, y: -40, width: 160, height: 80 }]);
+  assert.deepEqual(pasteNodes(canvas, '<svg><circle r="4"/></svg>', { x: 0, y: 0 }).ids, []);
+});
+
 test('leaving a group carries what is inside along and clears the wall', () => {
   const canvas: Canvas = {
     nodes: [box('group', 0, 0, 100, 'group'), box('inner', 10, 10, 30, 'group'), box('leaf', 15, 15, 5)],
