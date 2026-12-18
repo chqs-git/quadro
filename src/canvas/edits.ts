@@ -1,7 +1,7 @@
 import { freshId, validate } from '../core.ts';
 import { enclosingGroups, withDescendants } from './groups.ts';
 import { customPath, storedShape } from './shapes.ts';
-import type { Canvas, CanvasEdge, CanvasNode, Rect } from './types.ts';
+import type { Canvas, CanvasEdge, CanvasNode, Rect, Side } from './types.ts';
 
 const sameRect = (node: CanvasNode, rect: Rect): boolean =>
   node.x === rect.x && node.y === rect.y && node.width === rect.width && node.height === rect.height;
@@ -56,14 +56,16 @@ export const addNode = (canvas: Canvas, node: CanvasNode): Canvas => ({ ...canva
 
 export const addEdge = (canvas: Canvas, edge: CanvasEdge): Canvas => ({ ...canvas, edges: [...canvas.edges, edge] });
 
+// The edges left on a side an edge was taken from close up again.
 export function removeElements(canvas: Canvas, nodeIds: ReadonlySet<string>, edgeIds: ReadonlySet<string>): Canvas {
-  const touchesRemovedNode = (edge: CanvasEdge): boolean => nodeIds.has(edge.fromNode) || nodeIds.has(edge.toNode);
+  const goes = (edge: CanvasEdge): boolean => edgeIds.has(edge.id) || nodeIds.has(edge.fromNode) || nodeIds.has(edge.toNode);
+  const gone = canvas.edges.filter(goes);
+  const left: Canvas = { ...canvas, nodes: canvas.nodes.filter((node) => !nodeIds.has(node.id)), edges: canvas.edges.filter((edge) => !goes(edge)) };
 
-  return {
-    ...canvas,
-    nodes: canvas.nodes.filter((node) => !nodeIds.has(node.id)),
-    edges: canvas.edges.filter((edge) => !edgeIds.has(edge.id) && !touchesRemovedNode(edge)),
-  };
+  return gone
+    .flatMap((edge) => [{ node: edge.fromNode, side: edge.fromSide }, { node: edge.toNode, side: edge.toSide }])
+    .filter((end) => !nodeIds.has(end.node))
+    .reduce((next, end) => spreadSide(next, end.node, end.side), left);
 }
 
 export const updateEdge = (canvas: Canvas, id: string, update: (edge: CanvasEdge) => CanvasEdge): Canvas => ({
@@ -122,25 +124,41 @@ export interface Added {
 }
 
 // One id at a time: `freshId` reads the canvas, so each copy is in it before the next is named.
-function addAll(canvas: Canvas, nodes: readonly CanvasNode[], dx: number, dy: number): Added {
-  const ids: string[] = [];
+function addAll(canvas: Canvas, nodes: readonly CanvasNode[], edges: readonly CanvasEdge[], dx: number, dy: number): Added {
+  const ids = new Map<string, string>();
 
   for (const node of nodes) {
     const id = freshId(canvas);
     canvas = addNode(canvas, { ...node, id, x: node.x + dx, y: node.y + dy });
-    ids.push(id);
+    ids.set(node.id, id);
   }
 
-  return { canvas, ids };
+  for (const edge of edges) {
+    const fromNode = ids.get(edge.fromNode);
+    const toNode = ids.get(edge.toNode);
+    if (fromNode && toNode) canvas = addEdge(canvas, { ...edge, id: freshId(canvas), fromNode, toNode });
+  }
+
+  return { canvas, ids: [...ids.values()] };
 }
 
 const GRID = 10;
 
-export const duplicateNodes = (canvas: Canvas, ids: ReadonlySet<string>): Added =>
-  addAll(canvas, canvas.nodes.filter((node) => ids.has(node.id)), GRID, GRID);
+// The nodes, and the edges that run between two of them.
+function fragment(canvas: Canvas, ids: ReadonlySet<string>): Canvas {
+  const nodes = canvas.nodes.filter((node) => ids.has(node.id));
+  const edges = canvas.edges.filter((edge) => ids.has(edge.fromNode) && ids.has(edge.toNode));
 
-export const copyNodes = (canvas: Canvas, ids: ReadonlySet<string>): string =>
-  JSON.stringify(canvas.nodes.filter((node) => ids.has(node.id)), null, 2);
+  return { nodes, edges };
+}
+
+export function duplicateNodes(canvas: Canvas, ids: ReadonlySet<string>): Added {
+  const { nodes, edges } = fragment(canvas, ids);
+
+  return addAll(canvas, nodes, edges, GRID, GRID);
+}
+
+export const copyNodes = (canvas: Canvas, ids: ReadonlySet<string>): string => JSON.stringify(fragment(canvas, ids), null, 2);
 
 const isNode = (value: unknown): value is CanvasNode =>
   typeof value === 'object' &&
@@ -148,15 +166,21 @@ const isNode = (value: unknown): value is CanvasNode =>
   typeof (value as CanvasNode).type === 'string' &&
   ['x', 'y', 'width', 'height'].every((key) => Number.isFinite((value as Record<string, unknown>)[key]));
 
-function parsedNodes(json: string): CanvasNode[] {
+const EMPTY: Canvas = { nodes: [], edges: [] };
+
+// A canvas, a list of nodes, or one node.
+function parsedFragment(json: string): Canvas {
   try {
     const parsed: unknown = JSON.parse(json);
-    const list = Array.isArray(parsed) ? parsed : [parsed];
+    const pasted = (parsed as Canvas)?.nodes ? (parsed as Canvas) : { nodes: Array.isArray(parsed) ? parsed : [parsed], edges: [] };
+    const ids = new Set(Array.isArray(pasted.nodes) ? pasted.nodes.map((node) => node?.id) : []);
+    const joined = (edge: CanvasEdge): boolean => typeof edge === 'object' && edge !== null && ids.has(edge.fromNode) && ids.has(edge.toNode);
+    const fragment = { nodes: pasted.nodes, edges: Array.isArray(pasted.edges) ? pasted.edges.filter(joined) : [] };
 
     // Core is the judge of a node: one it cannot read would throw out of every later call.
-    return list.every(isNode) && validate({ nodes: list, edges: [] }).length === 0 ? list : [];
+    return Array.isArray(fragment.nodes) && fragment.nodes.every(isNode) && validate(fragment).length === 0 ? fragment : EMPTY;
   } catch {
-    return [];
+    return EMPTY;
   }
 }
 
@@ -177,7 +201,7 @@ function svgNode(markup: string): CanvasNode | null {
 // Centred on `at`, under fresh ids; nothing at all for text that is neither canvas nodes nor svg.
 export function pasteNodes(canvas: Canvas, json: string, at: { x: number; y: number }): Added {
   const svg = svgNode(json);
-  const nodes = svg ? [svg] : parsedNodes(json);
+  const { nodes, edges } = svg ? { nodes: [svg], edges: [] } : parsedFragment(json);
   if (nodes.length === 0) return { canvas, ids: [] };
 
   const left = Math.min(...nodes.map((node) => node.x));
@@ -185,7 +209,37 @@ export function pasteNodes(canvas: Canvas, json: string, at: { x: number; y: num
   const right = Math.max(...nodes.map((node) => node.x + node.width));
   const bottom = Math.max(...nodes.map((node) => node.y + node.height));
 
-  return addAll(canvas, nodes, Math.round(at.x - (left + right) / 2), Math.round(at.y - (top + bottom) / 2));
+  return addAll(canvas, nodes, edges, Math.round(at.x - (left + right) / 2), Math.round(at.y - (top + bottom) / 2));
+}
+
+const centre = (node: CanvasNode): { x: number; y: number } => ({ x: node.x + node.width / 2, y: node.y + node.height / 2 });
+
+// Every edge pinned to this side of the node, spaced evenly in the order their other ends lie along it.
+export function spreadSide(canvas: Canvas, nodeId: string, side: Side | undefined): Canvas {
+  if (!side) return canvas;
+
+  const axis = side === 'top' || side === 'bottom' ? 'x' : 'y';
+  const byId = new Map(canvas.nodes.map((node) => [node.id, node]));
+  const ends = canvas.edges
+    .flatMap((edge) => [
+      ...(edge.fromNode === nodeId && edge.fromSide === side ? [{ edge, key: 'fromOffset', other: edge.toNode }] : []),
+      ...(edge.toNode === nodeId && edge.toSide === side ? [{ edge, key: 'toOffset', other: edge.fromNode }] : []),
+    ])
+    .filter((end) => end.other !== nodeId && byId.has(end.other))
+    .sort((a, b) => centre(byId.get(a.other)!)[axis] - centre(byId.get(b.other)!)[axis]);
+
+  const fraction = (at: number): number => Math.round(((at + 1) / (ends.length + 1)) * 100) / 100;
+
+  // One edge alone keeps the midpoint, written as no key.
+  return ends.reduce(
+    (next, end, at) =>
+      updateEdge(next, end.edge.id, (edge) => {
+        const { [end.key]: _removed, ...rest } = edge;
+
+        return (ends.length > 1 ? { ...rest, [end.key]: fraction(at) } : rest) as CanvasEdge;
+      }),
+    canvas,
+  );
 }
 
 export const nudgeNodes = (canvas: Canvas, ids: ReadonlySet<string>, dx: number, dy: number): Canvas => ({

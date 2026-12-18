@@ -10,5 +10,5 @@ To build or restyle a board, read the [Quadro skill](/skill/SKILL.md) first: lay
 
 - [Scripts](/docs/scripts.md): events, reading the board, the basic writes and the limits every handler runs under
 - [Nodes & edges](/docs/nodes.md): adding and removing nodes and edges, node types and their fields
-- [Animation](/docs/animation.md): tween, pulse, sliding moves, how added nodes and edges appear, and chaining steps with `.then`
+- [Animation](/docs/animation.md): tween, pulse, sliding moves, zooming the view, how added nodes and edges appear, and chaining steps with `.then`
 - [Panels](/docs/panels.md): sliders, buttons and other controls on the board's edge, bound to vars

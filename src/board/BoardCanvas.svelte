@@ -5,6 +5,7 @@
     Background,
     ConnectionMode,
     useSvelteFlow,
+    getViewportForBounds,
     type Connection,
     type EdgeTypes,
     type NodeTypes,
@@ -22,6 +23,7 @@
     setEdgeLabel,
     setGroupLabel,
     setNodeText,
+    spreadSide,
     ungroup,
     type Added,
   } from '../canvas/edits.ts';
@@ -79,6 +81,13 @@
   const NEW_GROUP_SIZE = { width: 400, height: 300 };
   const GROUP_PADDING = 40;
   const NUDGE = { step: 1, far: 10 };
+  const VIEW_MS = 400;
+  const FOCUS_MS = 800;
+  const MIN_ZOOM = 0.05;
+  // A bare number is read as pixels; a percentage is of the window.
+  const FOCUS_PADDING = '15%';
+  const FOCUS_MAX_ZOOM = 1.5;
+  const ZOOM_STEP = 1.15;
   // How far a Shift drag goes before it picks the axis it is locked to.
   const AXIS_LOCK_PX = 4;
   // A press that moved less than this is a click, and a click drops a node of the default size.
@@ -121,7 +130,7 @@
       return applied.canvas ?? canvas;
     });
   }
-  const layer = new VisualLayer(writeLanded, (run) => runScripts(run));
+  const layer = new VisualLayer(writeLanded, (run) => runScripts(run), (ids, ms) => frame(ids, ms));
 
   $effect(() => {
     const canvas = session.canvas;
@@ -399,17 +408,9 @@
     const rects = nodes.filter((node) => node.selected).map((node) => flow.getInternalNode(node.id)).filter((node) => node !== undefined).map(absoluteRect);
     if (rects.length === 0) return null;
 
-    const left = Math.min(...rects.map((rect) => rect.x));
-    const top = Math.min(...rects.map((rect) => rect.y));
-    const right = Math.max(...rects.map((rect) => rect.x + rect.width));
-    const bottom = Math.max(...rects.map((rect) => rect.y + rect.height));
+    const { x, y, width, height } = enclosing(rects);
 
-    return {
-      x: left - GROUP_PADDING,
-      y: top - GROUP_PADDING,
-      width: right - left + GROUP_PADDING * 2,
-      height: bottom - top + GROUP_PADDING * 2,
-    };
+    return { x: x - GROUP_PADDING, y: y - GROUP_PADDING, width: width + GROUP_PADDING * 2, height: height + GROUP_PADDING * 2 };
   }
 
   function createGroup(): void {
@@ -428,15 +429,13 @@
     if (connection.source === connection.target) return;
 
     const id = freshId(session.canvas);
-    session.apply((canvas) =>
-      addEdge(canvas, {
-        id,
-        fromNode: connection.source,
-        fromSide: (connection.sourceHandle ?? undefined) as Side | undefined,
-        toNode: connection.target,
-        toSide: (connection.targetHandle ?? undefined) as Side | undefined,
-      }),
-    );
+    const fromSide = (connection.sourceHandle ?? undefined) as Side | undefined;
+    const toSide = (connection.targetHandle ?? undefined) as Side | undefined;
+    session.apply((canvas) => {
+      const added = addEdge(canvas, { id, fromNode: connection.source, fromSide, toNode: connection.target, toSide });
+
+      return spreadSide(spreadSide(added, connection.source, fromSide), connection.target, toSide);
+    });
   }
 
   function remove({ nodes: removedNodes, edges: removedEdges }: { nodes: FlowNode[]; edges: FlowEdge[] }): void {
@@ -461,6 +460,36 @@
   async function copyToClipboard(text: string): Promise<void> {
     await navigator.clipboard.writeText(text).catch((error: Error) => notify(`clipboard: ${error.message}`));
   }
+
+  function enclosing(rects: readonly Rect[]): Rect {
+    const left = Math.min(...rects.map((rect) => rect.x));
+    const top = Math.min(...rects.map((rect) => rect.y));
+    const right = Math.max(...rects.map((rect) => rect.x + rect.width));
+    const bottom = Math.max(...rects.map((rect) => rect.y + rect.height));
+
+    return { x: left, y: top, width: right - left, height: bottom - top };
+  }
+
+  // None given frames the whole board. From the document, so a node added in the same write counts.
+  function frame(ids: readonly string[], ms: number): void {
+    const chosen = session.canvas.nodes
+      .filter((node) => ids.length === 0 || ids.includes(node.id))
+      .map((node) => {
+        // Drawn where a landed tween holds it, or where a slide is taking it.
+        const at = { ...layer.get(node.id), ...layer.destination(node.id) };
+
+        return { ...node, x: at.x ?? node.x, y: at.y ?? node.y };
+      });
+    if (chosen.length === 0) return;
+
+    const view = getViewportForBounds(enclosing(chosen), window.innerWidth, window.innerHeight, MIN_ZOOM, FOCUS_MAX_ZOOM, FOCUS_PADDING);
+    void flow.setViewport(view, { duration: ms });
+  }
+
+  const focusOn = (ids: ReadonlySet<string>): void => frame([...ids], FOCUS_MS);
+
+  // svelte-flow 2.0's own zoomIn holds a stale store and never moves; setZoom reads the live one.
+  const zoomBy = (factor: number): void => void flow.setZoom(flow.getViewport().zoom * factor, { duration: VIEW_MS });
 
   const selectAll = (): void => {
     nodes = nodes.map((node) => ({ ...node, selected: true }));
@@ -507,6 +536,7 @@
     const items: MenuItem[] = [
       { label: 'copy', run: () => void copyToClipboard(copyNodes(session.canvas, new Set([id]))) },
       ...(readOnly ? [] : [{ label: 'duplicate', run: () => addAndSelect((canvas) => duplicateNodes(canvas, new Set([id]))) }]),
+      { label: 'focus', run: () => focusOn(new Set([id])) },
       { label: 'copy node id', run: () => void copyToClipboard(id) },
     ];
     if (!readOnly && committedParents.has(id)) items.push({ label: 'remove from group', run: () => session.apply((canvas) => ungroup(canvas, id)) });
@@ -596,6 +626,9 @@
 
     if (command && key === 'c' && chosen.size > 0) void copyToClipboard(copyNodes(session.canvas, chosen));
     else if (command && key === 'a') selectAll();
+    else if (!command && key === 'f') focusOn(chosen);
+    else if (!command && (key === '=' || key === '+')) zoomBy(ZOOM_STEP);
+    else if (!command && key === '-') zoomBy(1 / ZOOM_STEP);
     else if (readOnly) return false;
     else if (command && key === 'z' && event.shiftKey) session.redo();
     else if (command && key === 'z') session.undo();
@@ -668,7 +701,7 @@
     disableKeyboardA11y
     nodesFocusable={false}
     onlyRenderVisibleElements
-    minZoom={0.05}
+    minZoom={MIN_ZOOM}
     maxZoom={8}
     fitView
     forceColorMode="dark"

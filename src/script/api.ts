@@ -34,6 +34,8 @@ export interface Motion {
   alternate: boolean;
   // The one document write a timed `move_node` makes once it lands.
   then?: Effect;
+  // A camera move instead: the nodes to frame, all of them when empty.
+  view?: string[];
 }
 
 export interface Env {
@@ -111,6 +113,7 @@ const EASINGS = new Set(['linear', 'ease', 'ease-in', 'ease-out', 'ease-in-out']
 const PAINTABLE = /^(\d+|#[0-9a-f]{6})$/i;
 const PULSE = { scale: 1.08, ms: 160 };
 const APPEAR = { ms: 300, scale: 0.9 };
+const VIEW_MS = 600;
 const SLIDER = { min: 0, max: 100, step: 1 };
 // A `length` the host loops over outside the deadline.
 const MAX_WIDGETS = 200;
@@ -255,6 +258,19 @@ export function installApi(vm: QuickJSContext, registry: Registry, host: Host): 
   // Out and back once, so it ends where it started and a loop of them never drifts.
   define('pulse', (node) => {
     return animate({ node: str(node, 'node'), to: { scale: PULSE.scale }, ms: PULSE.ms, delay: 0, easing: 'ease-out', iterations: 2, alternate: true });
+  });
+
+  // Only this viewer's view moves; the board is not written.
+  define('zoom_to', (nodes, options) => {
+    const value: unknown = nodes === undefined ? undefined : vm.dump(nodes);
+    const view = value === undefined || value === null ? [] : typeof value === 'string' ? [value] : value;
+    if (!Array.isArray(view) || !view.every((id) => typeof id === 'string')) throw new TypeError('zoom_to: nodes must be an id or a list of ids');
+
+    const { ms = VIEW_MS, delay = 0 } = object(options, 'options');
+    const timed = timing(ms, { delay });
+    if (!Number.isFinite(timed.ms) || !Number.isFinite(timed.delay)) throw new RangeError('zoom_to: ms and delay must be finite');
+
+    return animate({ node: '', to: {}, view, ...timed });
   });
 
   define('move_node', (node, x, y, options) => {

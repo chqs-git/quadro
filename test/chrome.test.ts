@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import MarkdownIt from 'markdown-it';
 import { loadCoreSync, boardOfLink, childOf, reparented, saveTheme, setTheme, themePanel, freshThemeName } from '../src/core.ts';
-import { pasteNodes, restack, setShape, setSides, ungroup } from '../src/canvas/edits.ts';
+import { copyNodes, duplicateNodes, pasteNodes, removeElements, restack, spreadSide, setShape, setSides, ungroup } from '../src/canvas/edits.ts';
 import { SHAPES, SQUARE, customPath, ignoredMarkup, keepShape, pathOf, pathProblem, savedShapes, shapeOf } from '../src/canvas/shapes.ts';
 import { withAlign, withFontRole, withOutlineColor, withPaint, withStrokeWidth } from '../src/canvas/style.ts';
 import { paint } from '../src/canvas/paint.ts';
@@ -129,6 +129,57 @@ test('a paste lands centred on the cursor under fresh ids, and junk pastes nothi
   assert.deepEqual(pasted.canvas.nodes.slice(1).map((node) => [node.x, node.y]), [[70, 90], [110, 90]]);
   assert.deepEqual(pasteNodes(canvas, 'plain words', { x: 0, y: 0 }).ids, []);
   assert.deepEqual(pasteNodes(canvas, JSON.stringify({ id: 'z', type: 'text', x: 0, y: 0, width: 1, height: 1 }), { x: 0, y: 0 }).ids, []);
+});
+
+test('a copy carries the edges between its nodes, and a paste or duplicate rewires them to the new ids', () => {
+  const canvas: Canvas = {
+    nodes: [box('a', 0, 0, 10), box('b', 40, 0, 10), box('c', 80, 0, 10)],
+    edges: [{ id: 'ab', fromNode: 'a', toNode: 'b' }, { id: 'bc', fromNode: 'b', toNode: 'c' }],
+  };
+  const chosen = new Set(['a', 'b']);
+  const pasted = pasteNodes(canvas, copyNodes(canvas, chosen), { x: 0, y: 100 });
+  const duplicated = duplicateNodes(canvas, chosen);
+
+  for (const added of [pasted, duplicated]) {
+    const edge = added.canvas.edges[2];
+    assert.equal(added.canvas.edges.length, 3);
+    assert.deepEqual([edge.fromNode, edge.toNode], added.ids);
+  }
+});
+
+test('a pasted edge to a node left out of the paste is dropped, not the whole paste', () => {
+  const fragment = { nodes: [box('a', 0, 0, 10), box('b', 40, 0, 10)], edges: [{ id: 'ab', fromNode: 'a', toNode: 'b' }, { id: 'bc', fromNode: 'b', toNode: 'c' }] };
+  const pasted = pasteNodes({ nodes: [], edges: [] }, JSON.stringify(fragment), { x: 0, y: 0 });
+
+  assert.equal(pasted.ids.length, 2);
+  assert.equal(pasted.canvas.edges.length, 1);
+});
+
+test('removing an edge closes up the ones left on that side', () => {
+  const canvas: Canvas = {
+    nodes: [box('hub', 0, 0, 10), box('l', -100, 100, 10), box('r', 100, 100, 10)],
+    edges: [
+      { id: 'l', fromNode: 'hub', fromSide: 'bottom', toNode: 'l', fromOffset: 0.33 },
+      { id: 'r', fromNode: 'hub', fromSide: 'bottom', toNode: 'r', fromOffset: 0.67 },
+    ],
+  };
+
+  assert.deepEqual(removeElements(canvas, new Set(), new Set(['l'])).edges, [{ id: 'r', fromNode: 'hub', fromSide: 'bottom', toNode: 'r' }]);
+  assert.deepEqual(removeElements(canvas, new Set(['l']), new Set()).edges, [{ id: 'r', fromNode: 'hub', fromSide: 'bottom', toNode: 'r' }]);
+});
+
+test('edges pinned to one side spread evenly in the order their other ends lie', () => {
+  const canvas: Canvas = {
+    nodes: [box('hub', 0, 0, 10), box('right', 100, 100, 10), box('left', -100, 100, 10)],
+    edges: [
+      { id: 'r', fromNode: 'hub', fromSide: 'bottom', toNode: 'right', fromOffset: 0.9 },
+      { id: 'l', fromNode: 'left', toNode: 'hub', toSide: 'bottom' },
+    ],
+  };
+  const spread = spreadSide(canvas, 'hub', 'bottom').edges;
+
+  assert.deepEqual([spread[0].fromOffset, spread[1].toOffset], [0.67, 0.33]);
+  assert.equal('fromOffset' in spreadSide({ ...canvas, edges: [canvas.edges[0]] }, 'hub', 'bottom').edges[0], false);
 });
 
 test('pasted svg markup becomes a shape node holding only its path', () => {
