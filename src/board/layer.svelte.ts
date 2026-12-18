@@ -13,6 +13,7 @@ export interface Target {
 interface Playing {
   script: string;
   node: string;
+  to: Visual;
   animations: Animation[];
   cancelled: boolean;
 }
@@ -39,15 +40,18 @@ export class VisualLayer implements Animator {
   private readonly overrides = new SvelteMap<string, { script: string; visual: Visual }>();
   private readonly targets = new Map<string, Target>();
   private readonly playing = new Set<Playing>();
+  private readonly views = new Set<{ script: string; cancelled: boolean }>();
   // Where each shifted node is drawn right now, so its edges can follow it mid-slide.
   private readonly offsets = new SvelteMap<string, { x: number; y: number }>();
   private frame = 0;
   private readonly write: (effect: Effect) => void;
   readonly resume: (run: (commit: Commit) => void) => void;
+  private readonly camera: (nodes: string[], ms: number) => void;
 
-  constructor(write: (effect: Effect) => void, resume: (run: (commit: Commit) => void) => void) {
+  constructor(write: (effect: Effect) => void, resume: (run: (commit: Commit) => void) => void, camera: (nodes: string[], ms: number) => void) {
     this.write = write;
     this.resume = resume;
+    this.camera = camera;
   }
 
   get(node: string): Visual | undefined {
@@ -56,6 +60,11 @@ export class VisualLayer implements Animator {
 
   offset(node: string): { x: number; y: number } | undefined {
     return this.offsets.get(node);
+  }
+
+  // Where a sliding node is headed, so a camera move started beside the slide frames where it lands.
+  destination(node: string): { x?: number; y?: number } | undefined {
+    for (const entry of this.playing) if (entry.node === node && !entry.cancelled && (entry.to.x !== undefined || entry.to.y !== undefined)) return entry.to;
   }
 
   attach(node: string, target: Target): () => void {
@@ -67,10 +76,11 @@ export class VisualLayer implements Animator {
   }
 
   async play(script: string, motion: Motion): Promise<void> {
+    if (motion.view) return this.view(script, motion.view, motion);
     // An instant set lands before the next render, so a node a script has just added never flashes.
     if (motion.ms === 0 && motion.delay === 0 && !motion.then) return this.settle(script, motion);
 
-    const entry: Playing = { script, node: motion.node, animations: [], cancelled: false };
+    const entry: Playing = { script, node: motion.node, to: motion.to, animations: [], cancelled: false };
     this.playing.add(entry);
 
     try {
@@ -116,8 +126,28 @@ export class VisualLayer implements Animator {
     }
   }
 
+  // Lands on time even if the viewer grabs the board mid-move, so a chain never stalls.
+  private async view(script: string, nodes: string[], motion: Motion): Promise<void> {
+    const entry = { script, cancelled: false };
+    this.views.add(entry);
+
+    try {
+      const reduced = matchMedia(REDUCED_MOTION).matches;
+      await tick();
+      if (!reduced) await sleep(motion.delay);
+      if (entry.cancelled) return never();
+
+      this.camera(nodes, reduced ? 0 : motion.ms);
+      if (!reduced) await sleep(motion.ms);
+      if (entry.cancelled) return never();
+    } finally {
+      this.views.delete(entry);
+    }
+  }
+
   clear(script: string): void {
     this.drop((owner) => owner === script);
+    for (const view of this.views) if (view.script === script) view.cancelled = true;
   }
 
   // A deleted node or edge takes its overrides, and any move still on its way, with it.

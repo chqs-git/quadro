@@ -223,6 +223,22 @@ on_click("n", () => move_node("n", 40, 80, { ms: 200 }));`,
   engine.dispose();
 });
 
+test('zoom_to is a camera move to chain on: an id, a list, or the whole board', async () => {
+  const animator = recorder();
+  const engine = await newScriptEngine(animator);
+  const b = board('n', 'm');
+  engine.load({ main: 'zoom_to("n"); zoom_to(["n", "m"], { ms: 0 }); zoom_to().then(() => {}); zoom_to(3)' }, b.commit);
+
+  assert.match(engine.errors().main, /nodes must be an id or a list of ids/);
+  engine.load({ main: 'zoom_to("n", { ms: Infinity })' }, b.commit);
+  assert.match(engine.errors().main, /ms and delay must be finite/);
+  engine.load({ main: 'zoom_to("n"); zoom_to(["n", "m"], { ms: 0 }); zoom_to().then(() => {}); zoom_to(undefined, { ms: 200 })' }, b.commit);
+  assert.deepEqual(engine.errors(), {});
+  assert.deepEqual(animator.played.map(([, motion]) => [motion.view, motion.ms]), [[['n'], 600], [['n', 'm'], 0], [[], 600], [[], 200]]);
+  assert.equal(b.commits, 0);
+  engine.dispose();
+});
+
 test('a bad tween is an error, and shows nothing', async () => {
   const animator = recorder();
   const engine = await newScriptEngine(animator);

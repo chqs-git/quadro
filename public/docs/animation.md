@@ -7,6 +7,7 @@ Animation changes how the board looks, not what it says. Nothing is saved and ot
 | `tween(id, props, ms, options)` | animates to `props` over `ms` and holds there |
 | `pulse(id)` | a quick bump that ends where it started |
 | `move_node(id, x, y, { ms })` | slides there, then writes the new place once it lands |
+| `zoom_to(ids, { ms })` | pans and zooms the view to frame a node id or a list of them, or the whole board with none; 600 ms by default |
 
 `props` on a node: `x`, `y` (board coordinates), `opacity`, `scale`, `color` (a slot, a role or `"#rrggbb"`). On an edge: `opacity`, and `draw` from 0 to 1, how much of the line is drawn.
 
@@ -19,7 +20,7 @@ Animation changes how the board looks, not what it says. Nothing is saved and ot
 | `repeat` | extra runs; `Infinity` loops |
 | `alternate` | `true` runs every other one backwards |
 
-`move_node` takes `ms`, `easing` and `delay`.
+`move_node` takes `ms`, `easing` and `delay`; `zoom_to` takes `ms` and `delay`. `zoom_to` moves only the view of whoever is watching: the board is not written. A node sliding when it starts is framed where it will land, so a `zoom_to` beside a `move_node` follows the move.
 
 ### Appearing
 
@@ -27,7 +28,7 @@ Animation changes how the board looks, not what it says. Nothing is saved and ot
 
 ### One after another
 
-`tween`, `pulse`, a sliding `move_node`, `add_node` and `add_edge` all return something with `.then(() => …)`. The callback runs once that one lands. If it returns another, the next `.then` waits for that one too, so a chain reads in order:
+`tween`, `pulse`, a sliding `move_node`, `zoom_to`, `add_node` and `add_edge` all return something with `.then(() => …)`. The callback runs once that one lands. If it returns another, the next `.then` waits for that one too, so a chain reads in order:
 
 ```js
 tween(edge, { draw: 0 }, 400)
