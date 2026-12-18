@@ -11,7 +11,7 @@ import type { Canvas, CanvasNode } from '../src/canvas/types.ts';
 loadCoreSync(readFileSync('core-wasm/pkg/core_wasm_bg.wasm'));
 
 const kitchenSink = (): Canvas =>
-  JSON.parse(readFileSync('../extboard/crates/core/tests/fixtures/kitchen-sink.canvas', 'utf8'));
+  JSON.parse(readFileSync('core/tests/fixtures/kitchen-sink.canvas', 'utf8'));
 
 const box = (id: string, x: number, y: number, size: number, type: CanvasNode['type'] = 'text'): CanvasNode => ({
   id,

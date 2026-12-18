@@ -1,0 +1,16 @@
+[package]
+name = "extboard-core"
+version = "0.1.0"
+edition = "2024"
+rust-version = "1.95"
+license = "MIT"
+publish = false
+
+# No I/O, no UI, no async. Anything that touches the filesystem or the network
+# belongs one level up.
+[dependencies]
+serde = { version = "1", default-features = false, features = ["derive", "std"] }
+# preserve_order stays OFF: sorted output keeps a one-node change a one-line diff.
+serde_json = { version = "1", default-features = false, features = ["std"] }
+blake3 = { version = "1", default-features = false, features = ["std"] }
+thiserror = "2"

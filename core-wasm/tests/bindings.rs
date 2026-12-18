@@ -1,6 +1,6 @@
 use core_wasm::{edge_ends, format, rev};
 
-const SIMPLE: &str = include_str!("../../../extboard/crates/core/tests/fixtures/simple.canvas");
+const SIMPLE: &str = include_str!("../../core/tests/fixtures/simple.canvas");
 
 #[test]
 fn the_pinned_rev_comes_through_the_binding() {
