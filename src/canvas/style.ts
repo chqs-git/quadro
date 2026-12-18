@@ -1,3 +1,5 @@
+import { graphSlots } from './paint.ts';
+
 const STROKE_SCALES = [0.5, 1, 2] as const;
 const FONT_ROLES = ['primary', 'secondary', 'tertiary'] as const;
 const DASH_PATTERNS: Record<string, string> = { dashed: '8 6', dotted: '2 4' };
@@ -151,3 +153,55 @@ export function withOwnSlot<T extends Styled>(item: T, look: Styled, key: string
 
   return tint === FULL_OPACITY && tintOf(look) < FULL_OPACITY ? { ...opaque, colorTint: tint } : withTint(opaque, tint);
 }
+
+const CHART = 'chart';
+export const CHART_ROLES = ['text', 'lines'] as const;
+export type ChartRole = (typeof CHART_ROLES)[number];
+
+// `null` is the default: the node's own text, the theme's lines.
+export interface ChartLook {
+  palette: number[];
+  text: number | null;
+  lines: number | null;
+}
+
+const slotIn = (value: unknown, slotCount: number): number | null =>
+  typeof value === 'string' && /^\d+$/.test(value) && Number(value) < slotCount ? Number(value) : null;
+
+const chartOf = (item: Styled): Record<string, unknown> => {
+  const chart = item[CHART];
+
+  return chart && typeof chart === 'object' && !Array.isArray(chart) ? (chart as Record<string, unknown>) : {};
+};
+
+// A node's chosen chart colours lead; the theme's order fills the rest.
+export function chartLook(item: Styled, slotCount: number): ChartLook {
+  const chart = chartOf(item);
+  const colors = Array.isArray(chart.colors) ? (chart.colors as unknown[]) : [];
+
+  return {
+    palette: graphSlots(slotCount).map((slot, at) => slotIn(colors[at], slotCount) ?? slot),
+    text: slotIn(chart.text, slotCount),
+    lines: slotIn(chart.lines, slotCount),
+  };
+}
+
+export const hasChartColors = (item: Styled): boolean => CHART in item;
+
+// Keeps every colour the node's graphs show and every one it saved, so picking one never shifts or drops the others.
+export function withChartColor<T extends Styled>(item: T, look: ChartLook, count: number, at: number, slot: number): T {
+  const saved = chartOf(item).colors;
+  const colors = look.palette.slice(0, Math.max(count, at + 1, Array.isArray(saved) ? saved.length : 0)).map(String);
+  colors[at] = String(slot);
+
+  return { ...item, [CHART]: { ...chartOf(item), colors } };
+}
+
+export function withChartRole<T extends Styled>(item: T, role: ChartRole, slot: number | null): T {
+  const { [role]: _dropped, ...rest } = chartOf(item);
+  const chart = slot === null ? rest : { ...rest, [role]: String(slot) };
+
+  return Object.keys(chart).length > 0 ? { ...item, [CHART]: chart } : withoutChartColors(item);
+}
+
+export const withoutChartColors = <T extends Styled>(item: T): T => withKey(item, CHART, undefined, undefined);

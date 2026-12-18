@@ -266,11 +266,14 @@ export function check(canvas, ids = []) {
       const fit = textFit(node);
       const issues = [];
       const caption = node.verticalAlign === 'bottom';
+      // A drawing scales to the node's width, so text fit says nothing about it.
+      const drawing = /^\s*(?:```|~~~)\s*(?:mermaid|chart)\b/m.test(node.text ?? '');
+      const unmeasured = caption || drawing;
       if (!Number.isFinite(ratio)) issues.push('a colour is not #rgb or #rrggbb, so contrast is unknown');
       if (ratio < MIN_CONTRAST) issues.push(`contrast ${ratio.toFixed(2)}:1 is under ${MIN_CONTRAST}:1, pick another style or change its colours in the theme`);
-      if (fit.neededWidth > node.width) issues.push(`a word is wider than the node: width to ${fit.neededWidth}`);
-      if (fit.fill > 1 && !caption) issues.push(`text overflows: height to ${fit.neededHeight} or width up`);
-      if (fit.fill < SPARSE && !caption && (node.text ?? '').trim()) issues.push(`mostly empty: height could be ${fit.neededHeight}`);
+      if (fit.neededWidth > node.width && !drawing) issues.push(`a word is wider than the node: width to ${fit.neededWidth}`);
+      if (fit.fill > 1 && !unmeasured) issues.push(`text overflows: height to ${fit.neededHeight} or width up`);
+      if (fit.fill < SPARSE && !unmeasured && (node.text ?? '').trim()) issues.push(`mostly empty: height could be ${fit.neededHeight}`);
 
       return { id: node.id, text: (node.text ?? '').slice(0, 40).replace(/\n/g, ' '), contrast: Number(ratio.toFixed(2)), ...fit, fill: Math.round(fit.fill * 100), issues };
     })

@@ -19,7 +19,7 @@ Every node has `id`, `x`, `y`, `width` and `height`, plus its type's field:
 
 | | |
 |---|---|
-| `type: "text"` | `text`: markdown, with `{{vars}}` filled in |
+| `type: "text"` | `text`: markdown, with `{{vars}}` filled in; a ` ```chart ` (CSV) or ` ```mermaid ` fence draws as a chart or diagram |
 | `type: "file"` | `file`: a path in the board folder; a picture draws as an image, anything else as a link |
 | `type: "link"` | `url`; `/s/<board>` opens another board |
 | `type: "group"` | `label`, optional; the nodes inside its rectangle are its children |

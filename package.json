@@ -34,6 +34,7 @@
     "@xyflow/svelte": "^2.0.2",
     "iconoir": "^7.12.2",
     "markdown-it": "^15.0.3",
+    "mermaid": "^13.0.0",
     "quickjs-emscripten-core": "^0.32.0"
   }
 }
