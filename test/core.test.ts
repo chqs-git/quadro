@@ -6,7 +6,7 @@ import { join } from 'node:path';
 import { loadCoreSync, rev, format, validate, freshId, edgeEnds } from '../src/core.ts';
 import type { Canvas } from '../src/canvas/types.ts';
 
-const FIXTURES = '../extboard/crates/core/tests/fixtures';
+const FIXTURES = 'core/tests/fixtures';
 
 loadCoreSync(readFileSync('core-wasm/pkg/core_wasm_bg.wasm'));
 

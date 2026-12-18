@@ -13,30 +13,18 @@ jobs:
       RUSTUP_TOOLCHAIN: "1.95"
     steps:
       - uses: actions/checkout@v4
-        with:
-          path: quadro
-      # core-wasm builds against extboard's core by path, `../extboard`.
-      - uses: actions/checkout@v4
-        with:
-          repository: chqs-git/extboard
-          path: extboard
       - uses: actions/setup-node@v4
         with:
           node-version: 26
           cache: npm
-          cache-dependency-path: quadro/package-lock.json
       - run: rustup toolchain install 1.95 --profile minimal --target wasm32-unknown-unknown
       - uses: Swatinem/rust-cache@v2
-        with:
-          workspaces: quadro/core-wasm
       - uses: taiki-e/install-action@v2
         with:
           tool: wasm-bindgen@0.2.121
       - run: npm ci && npm test && npm run build
-        working-directory: quadro
       - uses: cloudflare/wrangler-action@v3
         with:
           apiToken: ${{ secrets.CLOUDFLARE_API_TOKEN }}
           accountId: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
-          workingDirectory: quadro
           command: pages deploy dist --project-name extboard --branch main --commit-hash ${{ github.sha }}
