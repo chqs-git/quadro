@@ -30,3 +30,13 @@ function solidPaint(color: unknown, fallbackSlot: number, slotCount: number, hex
 // A fill that is `tint` percent of its colour over the board's background.
 export const tinted = (fill: string, tint: unknown, slotCount: number): string =>
   typeof tint === 'number' && tint >= 0 && tint < 100 ? `color-mix(in srgb, ${fill} ${tint}%, ${slotVariable(BACKGROUND, slotCount)})` : fill;
+
+export const GRAPH_PALETTE_SIZE = 12;
+
+// Graphs take theme slots in this order: the accents, then primary and secondary, so a five-colour theme still has several.
+export function graphSlots(slotCount: number): number[] {
+  const accents = Array.from({ length: Math.max(0, slotCount - TEXT - 1) }, (_, at) => TEXT + 1 + at);
+  const cycle = [ACCENT, ...accents, PRIMARY, SECONDARY];
+
+  return Array.from({ length: GRAPH_PALETTE_SIZE }, (_, at) => cycle[at % cycle.length]);
+}

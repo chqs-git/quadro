@@ -5,7 +5,7 @@
   import NodeFrame from './NodeFrame.svelte';
   import Markdown from './Markdown.svelte';
   import InPlaceEditor from './InPlaceEditor.svelte';
-  import { verticalAlign } from '../../canvas/style.ts';
+  import { chartLook, verticalAlign } from '../../canvas/style.ts';
 
   let { id, data, width, height, selected }: NodeProps<FlowNode> = $props();
 
@@ -28,7 +28,7 @@
     {#if editing}
       <InPlaceEditor value={data.node.text ?? ''} multiline oncommit={commit} />
     {:else}
-      <Markdown text={data.node.text ?? ''} />
+      <Markdown text={data.node.text ?? ''} chart={chartLook(data.node, board.theme.colors.length)} />
     {/if}
   </div>
 {/snippet}

@@ -181,3 +181,11 @@ test('the render takes shape and alignment from the node, as the board does, and
   assert.ok(!page.includes('y="60" width="100" height="400"'));
   assert.equal(page.match(/d="M([^"]*)Z"/)?.[1].split(' ').length, 20);
 });
+
+test('a narrow caption still warns about a wide word; a drawing in any fence skips fit', () => {
+  const [caption] = check({ nodes: [node({ text: 'Authentication', width: 60, verticalAlign: 'bottom' })] });
+  const [drawing] = check({ nodes: [node({ text: '~~~mermaid\n' + 'flowchart LR\n  A --> B\n'.repeat(20) + '~~~', height: 40 })] });
+
+  assert.ok(caption.issues.some((issue: string) => issue.startsWith('a word is wider')));
+  assert.ok(!drawing.issues.some((issue: string) => issue.startsWith('text overflows')));
+});

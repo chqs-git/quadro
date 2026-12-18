@@ -7,7 +7,7 @@
 
 <script lang="ts">
   import { fade, fly, scale, slide } from 'svelte/transition';
-  import { TEXT, paint } from '../canvas/paint.ts';
+  import { PRIMARY, TEXT, paint } from '../canvas/paint.ts';
   import { alphaOf, rgbOf, withAlpha } from '../canvas/palette.ts';
   import StyleSwatch from './StyleSwatch.svelte';
   import ColorPicker from './ColorPicker.svelte';
@@ -38,7 +38,16 @@
     styled,
     LOOK_KEYS,
     withOwnSlot,
+    CHART_ROLES,
+    textColor,
+    chartLook,
+    hasChartColors,
+    withChartColor,
+    withChartRole,
+    withoutChartColors,
+    type ChartRole,
   } from '../canvas/style.ts';
+  import { graphColorCount } from './markdown.ts';
   import LookSlots from './LookSlots.svelte';
   import { CIRCLE_SIDES, MIN_SIDES, RECT_SIDES, restack, setShape, setSides, sidesOf, updateEdge, updateNode, type Depth } from '../canvas/edits.ts';
   import { MORE_SHAPES, ROW_SHAPES, SHAPES, SQUARE, fitTransform, keepShape, pathOf, savedShapes, shapeOf } from '../canvas/shapes.ts';
@@ -108,6 +117,7 @@
     const inside = (selector: string): boolean => event.target instanceof Element && event.target.closest(selector) !== null;
     if (opened && !inside('.anchor')) opened = null;
     if (tuning && !inside('.tune-popup, .tune')) tuning = null;
+    if (picking && !inside('.graph-popup, .graph-color')) picking = null;
   }
 
   // Beside the panel, level with the button, so the panel itself never moves.
@@ -117,11 +127,53 @@
   $effect(() => {
     void id;
     tuning = null;
+    picking = null;
   });
+
+  // One swatch per colour the node's most colourful graph shows, then its text and lines.
+  let counted = $state<{ id: string; count: number | null } | null>(null);
+  // Only the selected node's own count: another node's would show, and save, the wrong number of colours.
+  const graphCount = $derived(counted?.id === id ? counted.count : null);
+  let picking: { at: number | ChartRole; top: number; left: number } | null = $state(null);
+  const look = $derived(chartLook(item, slotCount));
+  const nodeLook = $derived(styled(item, theme.styles));
+  // What a role draws in: its pick, else the node's own text colour and the theme's lines.
+  const roleColor = (role: ChartRole): string => {
+    const slot = look[role];
+    if (slot !== null) return theme.colors[slot];
+
+    return role === 'text' ? paint(textColor(nodeLook), TEXT, slotCount, nodeLook.textColorHex, opacityOf(nodeLook, 'textColor')) : theme.colors[PRIMARY];
+  };
+  const ROLE_GLYPHS: Record<ChartRole, string> = { text: 'A', lines: '–' };
+  const pickedSlot = (at: number | ChartRole): number | null => (typeof at === 'number' ? look.palette[at] : look[at]);
+  const pickLabel = (at: number | ChartRole): string => (typeof at === 'number' ? `colour ${at + 1}` : at);
+  const graphText = $derived(target.kind === 'node' && target.node.type === 'text' ? (target.node.text ?? '') : '');
+
+  $effect(() => {
+    let current = true;
+    const countedFor = id;
+    graphColorCount(graphText, theme.styles).then((count) => current && (counted = { id: countedFor, count }));
+
+    return () => {
+      current = false;
+    };
+  });
+
+  function setChartColor(at: number | ChartRole, slot: number | null): void {
+    edit((item) => (typeof at === 'number' ? withChartColor(item, look, graphCount ?? 0, at, slot ?? look.palette[at]) : withChartRole(item, at, slot)));
+  }
+
+  function pickGraphColor(event: MouseEvent & { currentTarget: HTMLElement }, at: number | ChartRole): void {
+    opened = null;
+    tuning = null;
+    const panel = event.currentTarget.closest('.shape')!.getBoundingClientRect();
+    picking = picking?.at === at ? null : { at, top: event.currentTarget.getBoundingClientRect().top, left: panel.right + POPUP_GAP };
+  }
   const POPUP_GAP = 8;
 
   function tune(event: MouseEvent & { currentTarget: HTMLElement }): void {
     opened = null;
+    picking = null;
     const panel = event.currentTarget.closest('.shape')!.getBoundingClientRect();
     tuning = tuning ? null : { top: event.currentTarget.getBoundingClientRect().top, left: panel.right + POPUP_GAP };
   }
@@ -190,7 +242,7 @@
   }
 </script>
 
-<svelte:window onpointerdowncapture={closeOnPressAway} onkeydown={(event) => event.key === 'Escape' && ((opened = null), (tuning = null))} />
+<svelte:window onpointerdowncapture={closeOnPressAway} onkeydown={(event) => event.key === 'Escape' && ((opened = null), (tuning = null), (picking = null))} />
 
 {#snippet outline(d: string)}
   <svg class="glyph" viewBox="-0.1 -0.1 1.2 1.2" preserveAspectRatio="none">
@@ -258,6 +310,52 @@
           />
           {#if overridden}
             <button class="chrome-row reset" transition:slide={{ duration: 120 }} onclick={resetLook}><Icon name="undo" />Reset to {pickedStyle?.name ?? 'default'}</button>
+          {/if}
+        </div>
+      {/if}
+      {#if graphCount !== null}
+        <span class="label" transition:fade={{ duration: 120 }}>chart</span>
+        <div class="segments chart-colors" transition:fade={{ duration: 120 }}>
+          {#each look.palette.slice(0, graphCount) as slot, at (at)}
+            <button
+              class="swatch graph-color"
+              class:on={picking?.at === at}
+              style:--swatch={theme.colors[slot]}
+              title="colour {at + 1}"
+              aria-label="colour {at + 1}"
+              onclick={(event) => pickGraphColor(event, at)}
+            ></button>
+          {/each}
+          <span class="roles">
+            {#each CHART_ROLES as role (role)}
+              <button
+                class="role graph-color"
+                class:on={picking?.at === role}
+                class:auto={look[role] === null}
+                style:--role={roleColor(role)}
+                style:color={theme.colors[0]}
+                title={role}
+                aria-label={role}
+                onclick={(event) => pickGraphColor(event, role)}
+              >{ROLE_GLYPHS[role]}</button>
+            {/each}
+          </span>
+        </div>
+      {/if}
+      {#if picking}
+        {@const at = picking.at}
+        <div class="chrome-menu tune-popup graph-popup" style:top="{picking.top}px" style:left="{picking.left}px" transition:scale={{ start: 0.94, duration: 140 }}>
+          <span class="popup-label">{pickLabel(at)}</span>
+          <div class="slots">
+            {#if typeof at !== 'number'}
+              <button class="swatch" class:on={pickedSlot(at) === null} style:--swatch="transparent" title="auto" aria-label="auto" onclick={() => setChartColor(at, null)}></button>
+            {/if}
+            {#each theme.colors as color, slot (slot)}
+              <button class="swatch" class:on={pickedSlot(at) === slot} style:--swatch={color} title={color} aria-label={color} onclick={() => setChartColor(at, slot)}></button>
+            {/each}
+          </div>
+          {#if hasChartColors(item)}
+            <button class="chrome-row reset" transition:slide={{ duration: 120 }} onclick={() => edit(withoutChartColors)}><Icon name="undo" />Reset to theme</button>
           {/if}
         </div>
       {/if}
@@ -596,6 +694,55 @@
     width: 15em;
     padding: var(--space-2);
     transform-origin: top left;
+  }
+  .chart-colors,
+  .roles,
+  .slots {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: var(--space-1);
+  }
+  .chart-colors {
+    padding: var(--space-1);
+  }
+  .roles {
+    display: contents;
+  }
+  /* A tile in the role's colour, lettered like a style swatch. */
+  .role {
+    display: grid;
+    place-items: center;
+    width: 1.5em;
+    height: 1.5em;
+    padding: 0;
+    border: none;
+    border-radius: var(--radius-s);
+    background: var(--role);
+    font-family: var(--font-ui);
+    font-size: var(--text-s);
+    font-weight: 700;
+    cursor: pointer;
+    transition: transform var(--fast) var(--ease);
+  }
+  .role:hover {
+    transform: scale(1.12);
+  }
+  .role:active {
+    transform: scale(0.94);
+  }
+  .role.on {
+    box-shadow:
+      inset 0 0 0 2px var(--accent),
+      inset 0 0 0 3px var(--surface);
+  }
+  .role.auto:not(.on) {
+    opacity: 0.6;
+  }
+  .popup-label {
+    padding: var(--space-1) var(--space-2) 0;
+    color: var(--muted);
+    font-size: var(--text-s);
   }
   .sides {
     width: 4em;

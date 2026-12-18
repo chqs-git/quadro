@@ -11,8 +11,8 @@ A board is a JSON Canvas `.canvas` file: `nodes`, `edges`, plus Quadro's own key
 
 A board teaches or shows something at a glance. Prefer, in order:
 
-1. **A diagram**: shapes joined by labelled edges (a flow, a cycle, a hierarchy, a timeline).
-2. **A picture of the numbers**: bars as rectangles sized by value, a progress row, a grid.
+1. **A diagram**: shapes joined by labelled edges (a flow, a cycle, a hierarchy, a timeline). For a sequence, gantt, class, state or ER diagram, a `mermaid` fence: see **Charts and mermaid**.
+2. **A picture of the numbers**: a `chart` fence (see **Charts and mermaid**), or for one or two values a progress row or a grid of nodes.
 3. **Short labels**: a heading and at most a few lines per node.
 4. Paragraphs only where nothing above works, and then one idea per node.
 
@@ -67,6 +67,24 @@ A node's colours come from a **style** in the theme, not from the node. Give the
 Without `styles` the theme offers `default`, `solid`, `muted`, `transparent`, and `accent`, `accent 2`, … (one per accent slot: outlined in the accent over a `colorTint` of it). Writing `styles` replaces that list, so copy the ones you keep. A node with no style is filled with slot 2, outlined with slot 1, inked with slot 4.
 
 Theme slots: 0 background, 1 primary, 2 secondary, 3 accent, 4 text, 5+ more accents.
+
+## Charts and mermaid
+
+A text node with a fenced block draws it: a chart fills the node's width, a mermaid diagram keeps its own size and only shrinks to fit. A `### heading` above the fence titles it.
+
+````md
+```chart
+month, signups:bar, target:line:accent 2, signups:text
+Jan, 30, 40, 30
+Feb, 45, 40, 45
+```
+````
+
+- **`chart`** is CSV. The first column is the x axis; numbers there, with no `bar` column, make it a scale (a scatter). Each other header is `name:mark:style`: `mark` is `bar` (default), `line`, `dot` or `text`, and `style` an optional theme style. Drawn columns without a style take the node's graph colours in order (see below). A `text` cell sits above its value when it is a number, along the top otherwise, so repeating a bar column as `text` labels the bars. No commas inside cells. It draws 480 × 280: size the node about 500 × 300.
+- **`mermaid`** is any [Mermaid](https://mermaid.js.org) diagram, in the theme's colours and the node's font. Prefer nodes and edges for flows people will rearrange or animate; mermaid for the kinds they cannot draw. A syntax error shows in place of the drawing; check the diagram first with `npx mermaid@13 render file.mmd --format ascii`, which prints it or the error.
+- **Chart colours**: every chart and diagram in a node draws from the node's `chart` key: `"chart": { "colors": ["3", "5", "6"], "text": "4", "lines": "1" }`, all theme slots and all optional. `colors` is used in order, and a graph using fewer takes the first ones; left out, the theme's accents. `text` paints labels (default: the node's text), `lines` gridlines and edges (default: the theme's). Set it to colour a chart or diagram rather than adding styles.
+- `{{vars}}` work inside both, so a script can drive a chart.
+- Give the node the `transparent` style so the drawing sits on the board. The checker skips fit for these nodes, and `--render` draws them as code.
 
 ## Edges
 
