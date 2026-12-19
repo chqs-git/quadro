@@ -265,3 +265,76 @@ export function ungroup(canvas: Canvas, id: string): Canvas {
 
   return nudgeNodes(canvas, withDescendants(canvas.nodes, new Set([id])), shift.x, shift.y);
 }
+
+export const updateNodes = (canvas: Canvas, ids: ReadonlySet<string>, update: (node: CanvasNode) => CanvasNode): Canvas => ({
+  ...canvas,
+  nodes: canvas.nodes.map((node) => (ids.has(node.id) ? update(node) : node)),
+});
+
+export type Axis = 'x' | 'y';
+const SPAN = { x: 'width', y: 'height' } as const;
+
+interface Shift {
+  x: number;
+  y: number;
+}
+
+// A moved group takes what it holds along, unless that node was moved on its own.
+function shifted(canvas: Canvas, shifts: ReadonlyMap<string, Shift>): Canvas {
+  const parents = enclosingGroups(canvas.nodes);
+  const shiftOf = (id: string): Shift | undefined => {
+    for (let at: string | undefined = id; at !== undefined; at = parents.get(at)) {
+      const shift = shifts.get(at);
+      if (shift) return shift;
+    }
+  };
+
+  return {
+    ...canvas,
+    nodes: canvas.nodes.map((node) => {
+      const shift = shiftOf(node.id);
+
+      return shift ? { ...node, x: node.x + shift.x, y: node.y + shift.y } : node;
+    }),
+  };
+}
+
+const centreOf = (node: CanvasNode, axis: Axis): number => node[axis] + node[SPAN[axis]] / 2;
+
+// Centres on one line across the axis: 'x' stacks them in a column, 'y' lines them up in a row.
+export function alignNodes(canvas: Canvas, ids: ReadonlySet<string>, axis: Axis): Canvas {
+  const picked = canvas.nodes.filter((node) => ids.has(node.id));
+  if (picked.length < 2) return canvas;
+
+  const start = Math.min(...picked.map((node) => node[axis]));
+  const end = Math.max(...picked.map((node) => node[axis] + node[SPAN[axis]]));
+  const line = (start + end) / 2;
+  const shift = (delta: number): Shift => (axis === 'x' ? { x: delta, y: 0 } : { x: 0, y: delta });
+
+  return shifted(canvas, new Map(picked.map((node) => [node.id, shift(Math.round(line - centreOf(node, axis)))])));
+}
+
+// Equal gaps between neighbours, the first and last staying put; centres evenly apart when they overlap.
+// Either keeps the order, so a second spread changes nothing.
+export function distributeNodes(canvas: Canvas, ids: ReadonlySet<string>, axis: Axis): Canvas {
+  const picked = canvas.nodes.filter((node) => ids.has(node.id)).sort((a, b) => centreOf(a, axis) - centreOf(b, axis));
+  if (picked.length < 3) return canvas;
+
+  const first = picked[0];
+  const last = picked[picked.length - 1];
+  const steps = picked.length - 1;
+  const filled = picked.reduce((sum, node) => sum + node[SPAN[axis]], 0);
+  const gap = (last[axis] + last[SPAN[axis]] - first[axis] - filled) / steps;
+  const pitch = (centreOf(last, axis) - centreOf(first, axis)) / steps;
+  const shifts = new Map<string, Shift>();
+  let at = first[axis];
+
+  picked.forEach((node, nth) => {
+    const start = gap >= 0 ? at : centreOf(first, axis) + pitch * nth - node[SPAN[axis]] / 2;
+    const delta = Math.round(start - node[axis]);
+    shifts.set(node.id, axis === 'x' ? { x: delta, y: 0 } : { x: 0, y: delta });
+    at += node[SPAN[axis]] + gap;
+  });
+
+  return shifted(canvas, shifts);
+}

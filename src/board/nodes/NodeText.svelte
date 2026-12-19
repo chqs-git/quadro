@@ -9,12 +9,10 @@
     id: string;
     node: CanvasNode;
     place: VerticalAlign;
-    // Bottom text stays in the box instead of hanging under it as a caption.
-    inside?: boolean;
     editing: boolean;
   }
 
-  let { id, node, place, inside = false, editing = $bindable() }: Props = $props();
+  let { id, node, place, editing = $bindable() }: Props = $props();
 
   const board = useBoard();
 
@@ -26,7 +24,7 @@
 </script>
 
 <!-- svelte-ignore a11y_no_static_element_interactions -->
-<div class="body {inside && place === 'bottom' ? 'end' : place}" ondblclick={() => (editing = !board.readOnly)}>
+<div class="body {place}" ondblclick={() => (editing = !board.readOnly)}>
   {#if editing}
     <InPlaceEditor value={node.text ?? ''} multiline oncommit={commit} />
   {:else}
@@ -38,14 +36,10 @@
   .body {
     height: 100%;
   }
-  .center,
-  .end {
+  .center {
     display: flex;
     flex-direction: column;
     justify-content: center;
-  }
-  .end {
-    justify-content: flex-end;
   }
   .bottom {
     position: absolute;

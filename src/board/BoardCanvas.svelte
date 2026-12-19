@@ -50,6 +50,7 @@
   import Toolbar from './Toolbar.svelte';
   import Palette, { type Panel } from './Palette.svelte';
   import ShapePanel, { type Target } from './ShapePanel.svelte';
+  import SelectionPanel from './SelectionPanel.svelte';
   import ThemePanel from './ThemePanel.svelte';
   import ScriptPanel from './ScriptPanel.svelte';
   import ScriptPanels from './ScriptPanels.svelte';
@@ -93,6 +94,8 @@
   // A press that moved less than this is a click, and a click drops a node of the default size.
   const SWEEP_MIN_PX = 8;
   const MIDDLE_BUTTON = 1;
+  // A Mac's Ctrl-click is a right click, so it opens the menu instead of adding to the selection.
+  const MULTI_SELECT = /Mac/.test(navigator.platform) ? 'Meta' : 'Control';
   // `every()` slots are whole seconds, so checking four times a second lands on each one.
   const TICK_MS = 250;
   // The scripts panel keeps the error; the board only flags it in passing.
@@ -495,7 +498,7 @@
     nodes = nodes.map((node) => ({ ...node, selected: true }));
   };
 
-  // Core's default style with neither fill nor outline: an image starts unframed, and any other style frames it.
+  // Core's style with neither fill nor outline; a theme without it gets the same from a key a style pick clears.
   const UNFRAMED = 'transparent';
 
   async function upload(file: File, screen: { x: number; y: number }): Promise<void> {
@@ -510,7 +513,7 @@
       }
 
       const size = fitted(await imageSize(file));
-      const unframed = theme.styles.some((style) => style.name === UNFRAMED) ? { style: UNFRAMED } : {};
+      const unframed = theme.styles.some((style) => style.name === UNFRAMED) ? { style: UNFRAMED } : { outlineColorOpacity: 0 };
       createNode({ type: 'file', file: path, ...unframed, ...centredAt(toFlow(screen), size) });
     } catch (error) {
       notify((error as Error).message);
@@ -703,6 +706,7 @@
     nodesConnectable={!readOnly}
     nodesDraggable={!readOnly}
     nodeDragThreshold={5}
+    multiSelectionKey={['Shift', MULTI_SELECT]}
     disableKeyboardA11y
     nodesFocusable={false}
     onlyRenderVisibleElements
@@ -731,6 +735,8 @@
   {/if}
   {#if target && !readOnly}
     <ShapePanel {session} {theme} {target} />
+  {:else if selectedNodeIds.size > 1 && !readOnly}
+    <SelectionPanel {session} {theme} ids={selectedNodeIds} />
   {/if}
   <ScriptPanels panels={scriptPanels} {vars} onact={act} onsettle={() => session.settle()} />
   {#if panel === 'theme'}

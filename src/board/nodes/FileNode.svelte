@@ -17,6 +17,7 @@
   const path = $derived(data.node.file ?? '');
   let content: FileContent = $state({ kind: 'loading' });
   let editing = $state(false);
+  const place = $derived(verticalAlign(data.node));
 
   async function load(file: string): Promise<FileContent> {
     if (isImage(file)) {
@@ -48,10 +49,15 @@
   });
 </script>
 
-<NodeFrame node={data.node} {width} {height} selected={selected ?? false} bare={content.kind === 'image'}>
+{#snippet caption()}
+  <NodeText {id} node={data.node} {place} bind:editing />
+{/snippet}
+
+<NodeFrame node={data.node} {width} {height} selected={selected ?? false} bare={content.kind === 'image'} outside={content.kind === 'image' && place === 'bottom' ? caption : undefined}>
   {#if content.kind === 'image'}
-    <img src={content.url} alt={path} draggable="false" />
-    <div class="over"><NodeText {id} node={data.node} place={verticalAlign(data.node)} inside bind:editing /></div>
+    <!-- svelte-ignore a11y_no_noninteractive_element_interactions -->
+    <img src={content.url} alt={path} draggable="false" ondblclick={() => (editing = !board.readOnly)} />
+    {#if place !== 'bottom'}<div class="over">{@render caption()}</div>{/if}
   {:else if content.kind === 'text'}
     <Markdown text={content.text} />
   {:else if content.kind === 'missing'}

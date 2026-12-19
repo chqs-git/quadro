@@ -25,7 +25,7 @@ Every node has `id` (16 hex chars, unique), `type`, `x`, `y`, `width`, `height`.
 | type | field |
 |---|---|
 | `text` | `text`: markdown |
-| `file` | `file`: path in the board folder; `.png .jpg .gif .webp .svg .avif` draw as images |
+| `file` | `file`: path in the board folder; `.png .jpg .gif .webp .svg .avif` draw as images. An image's `text` is a caption under it unless `verticalAlign` puts it over the picture |
 | `link` | `url`; `/s/<board>` opens another board |
 | `group` | `label`; nodes inside its rectangle belong to it |
 

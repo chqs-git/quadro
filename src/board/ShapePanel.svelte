@@ -48,6 +48,7 @@
     type ChartRole,
   } from '../canvas/style.ts';
   import { graphColorCount } from './markdown.ts';
+  import { isImage } from '../core.ts';
   import LookSlots from './LookSlots.svelte';
   import { CIRCLE_SIDES, MIN_SIDES, RECT_SIDES, restack, setShape, setSides, sidesOf, updateEdge, updateNode, type Depth } from '../canvas/edits.ts';
   import { MORE_SHAPES, ROW_SHAPES, SHAPES, SQUARE, fitTransform, keepShape, pathOf, savedShapes, shapeOf } from '../canvas/shapes.ts';
@@ -401,7 +402,7 @@
         {/each}
       </div>
 
-      {#if node.type === 'text'}
+      {#if node.type === 'text' || (node.type === 'file' && isImage(node.file ?? ''))}
         <span class="label">height</span>
         <div class="segments">
           {#each VERTICAL_ALIGNS as align (align)}
