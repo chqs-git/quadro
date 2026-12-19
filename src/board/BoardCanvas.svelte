@@ -495,6 +495,9 @@
     nodes = nodes.map((node) => ({ ...node, selected: true }));
   };
 
+  // Core's default style with neither fill nor outline: an image starts unframed, and any other style frames it.
+  const UNFRAMED = 'transparent';
+
   async function upload(file: File, screen: { x: number; y: number }): Promise<void> {
     try {
       const path = await uploadFile(root, file);
@@ -507,7 +510,8 @@
       }
 
       const size = fitted(await imageSize(file));
-      createNode({ type: 'file', file: path, ...centredAt(toFlow(screen), size) });
+      const unframed = theme.styles.some((style) => style.name === UNFRAMED) ? { style: UNFRAMED } : {};
+      createNode({ type: 'file', file: path, ...unframed, ...centredAt(toFlow(screen), size) });
     } catch (error) {
       notify((error as Error).message);
     }

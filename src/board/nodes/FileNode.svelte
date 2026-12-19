@@ -6,14 +6,17 @@
   import { useBoard } from '../context.ts';
   import NodeFrame from './NodeFrame.svelte';
   import Markdown from './Markdown.svelte';
+  import NodeText from './NodeText.svelte';
+  import { verticalAlign } from '../../canvas/style.ts';
 
   type FileContent = { kind: 'loading' } | { kind: 'image'; url: string } | { kind: 'text'; text: string } | { kind: 'missing' };
 
-  let { data, width, height, selected }: NodeProps<FlowNode> = $props();
+  let { id, data, width, height, selected }: NodeProps<FlowNode> = $props();
 
   const board = useBoard();
   const path = $derived(data.node.file ?? '');
   let content: FileContent = $state({ kind: 'loading' });
+  let editing = $state(false);
 
   async function load(file: string): Promise<FileContent> {
     if (isImage(file)) {
@@ -48,6 +51,7 @@
 <NodeFrame node={data.node} {width} {height} selected={selected ?? false} bare={content.kind === 'image'}>
   {#if content.kind === 'image'}
     <img src={content.url} alt={path} draggable="false" />
+    <div class="over"><NodeText {id} node={data.node} place={verticalAlign(data.node)} inside bind:editing /></div>
   {:else if content.kind === 'text'}
     <Markdown text={content.text} />
   {:else if content.kind === 'missing'}
@@ -61,6 +65,10 @@
     width: 100%;
     height: 100%;
     object-fit: fill;
+  }
+  .over {
+    position: absolute;
+    inset: 0;
   }
   .missing {
     margin: 0;
