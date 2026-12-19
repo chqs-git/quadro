@@ -4,7 +4,7 @@ A sandbox board application to host your notes and small applications inside. Bo
 
 # How to Run
 
-Prerequisites: Node, Rust with the `wasm32-unknown-unknown` target, `wasm-bindgen-cli`, and the [extboard](https://github.com/chqs-git/extboard) repo checked out next to this folder as `../extboard` (`core-wasm` depends on it by path).
+Prerequisites: Node, Rust with the `wasm32-unknown-unknown` target and `wasm-bindgen-cli`. `core/` is the board format and model, vendored from [extboard](https://github.com/chqs-git/extboard)'s `extboard-core` at `e6108ff`; `core-wasm/` binds it for the browser.
 
 ```sh
 rustup target add wasm32-unknown-unknown

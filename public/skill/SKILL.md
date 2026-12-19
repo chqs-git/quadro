@@ -115,7 +115,7 @@ Enough to place things without guessing:
 
 Use shapes to say what a node *is* before anyone reads it: a decision is a diamond, storage is a cylinder, a person is a person. Put the label inside (`textAlign: "center"`, `verticalAlign: "center"`) or under it (`verticalAlign: "bottom"`).
 
-Built in, as `shape: "<name>"`: `decision`, `terminal`, `data`, `document`, `database`, `star`, `user`, `note`, and for architecture `queue` (a cylinder lying down), `topic` (a log of segments, for Kafka and other streams), `cloud`, `gateway` (an arch), `lock`, `gear`. No `shape` is a rectangle; `sides: 3` a triangle, `sides: 6` a hexagon.
+Built in, as `shape: "<name>"`: `decision`, `terminal`, `data`, `document`, `database`, `star`, `user`, `note`, and for architecture `queue` (a cylinder lying down), `topic` (a log of segments, for Kafka and other streams), `cloud`, `gateway` (a chevron, only for the single entry point that routes traffic on to several services: an API gateway, load balancer or ingress; one service and its API are a plain rectangle), `lock`, `gear`. No `shape` is a rectangle; `sides: 3` a triangle, `sides: 6` a hexagon.
 
 **Custom shapes and icons**: `shape` also takes SVG path data, e.g. `"M.5 0 1 1H0Z"`. The path is stretched to the node's box, filled and stroked with its style's `color` and `outlineColor`. Use it for icons (a cloud, a gear, an arrow, a heart): draw them as nodes rather than writing the word. Only `<path d>` counts; circles, rects and transforms are ignored, so convert them to path commands. Several subpaths in one `d` are fine. For detailed icons or illustrations, save an `.svg` in the board folder and add a `file` node.
 

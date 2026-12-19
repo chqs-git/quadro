@@ -51,7 +51,7 @@
     translucent ? `color-mix(in srgb, ${color} ${TRANSLUCENT_PERCENT}%, transparent)` : color;
   const look = $derived(styled(node, board.theme.styles));
   const fill = $derived(bare ? 'none' : fade(tinted(paint(look.color, SECONDARY, slotCount, look.colorHex, opacityOf(look, 'color')), look.colorTint, slotCount)));
-  const hasOutline = $derived(!bare || outlineColor(look) !== undefined);
+  const hasOutline = $derived(!bare || board.theme.styles.some((style) => style.name === node.style) || outlineColor(look) !== undefined);
   const outline = $derived(hasOutline ? fade(paint(outlineColor(look), PRIMARY, slotCount, look.outlineColorHex, opacityOf(look, 'outlineColor'))) : 'none');
   const ink = $derived(paint(textColor(look), TEXT, slotCount, look.textColorHex, opacityOf(look, 'textColor')));
   const stroke = $derived(OUTLINE_WIDTH * strokeScale(node));
