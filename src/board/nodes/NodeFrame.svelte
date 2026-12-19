@@ -51,8 +51,7 @@
     translucent ? `color-mix(in srgb, ${color} ${TRANSLUCENT_PERCENT}%, transparent)` : color;
   const look = $derived(styled(node, board.theme.styles));
   const fill = $derived(bare ? 'none' : fade(tinted(paint(look.color, SECONDARY, slotCount, look.colorHex, opacityOf(look, 'color')), look.colorTint, slotCount)));
-  const hasOutline = $derived(!bare || board.theme.styles.some((style) => style.name === node.style) || outlineColor(look) !== undefined);
-  const outline = $derived(hasOutline ? fade(paint(outlineColor(look), PRIMARY, slotCount, look.outlineColorHex, opacityOf(look, 'outlineColor'))) : 'none');
+  const outline = $derived(fade(paint(outlineColor(look), PRIMARY, slotCount, look.outlineColorHex, opacityOf(look, 'outlineColor'))));
   const ink = $derived(paint(textColor(look), TEXT, slotCount, look.textColorHex, opacityOf(look, 'textColor')));
   const stroke = $derived(OUTLINE_WIDTH * strokeScale(node));
   const font = $derived(fontOfRole(board.theme, fontRole(node)));
@@ -106,7 +105,7 @@
   style:opacity={shown.opacity}
   style:--node-fill={shown['--node-fill'] ?? fill}
 >
-  <svg class="shape" viewBox="0 0 {boxWidth} {boxHeight}" preserveAspectRatio="none">
+  <svg class="shape" class:over={bare} viewBox="0 0 {boxWidth} {boxHeight}" preserveAspectRatio="none">
     {#if clipped}
       <clipPath id={clipId}>
         {#if symbol}
@@ -172,6 +171,11 @@
     width: 100%;
     height: 100%;
     overflow: visible;
+  }
+  /* An image fills its box, so its outline goes over it. */
+  .over {
+    z-index: 1;
+    pointer-events: none;
   }
   .content {
     position: relative;

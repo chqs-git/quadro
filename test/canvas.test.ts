@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { loadCoreSync, format, boardOfLink } from '../src/core.ts';
 import { boardTree } from '../src/start/boardTree.ts';
-import { placeNodes, removeElements, setEdgeLabel } from '../src/canvas/edits.ts';
+import { alignNodes, distributeNodes, placeNodes, removeElements, setEdgeLabel } from '../src/canvas/edits.ts';
 import { enclosingGroups, joiningGroup, withDescendants } from '../src/canvas/groups.ts';
 import { UndoHistory } from '../src/board/history.ts';
 import type { Canvas, CanvasNode } from '../src/canvas/types.ts';
@@ -150,4 +150,28 @@ test('boards with a group gather under it', async () => {
 
   const grouped = byGroup([{ id: 'a', canvas: work }, { id: 'b', canvas: { nodes: [], edges: [] } }], (board) => groupOf(board.canvas));
   assert.deepEqual(grouped.map((group) => [group.name, group.boards.map((board) => board.id)]), [['work', ['a']]]);
+});
+
+test('aligning centres moves a group with what it holds', () => {
+  const canvas: Canvas = { nodes: [box('g', 0, 0, 100, 'group'), box('in', 10, 10, 20), box('far', 300, 0, 20)], edges: [] };
+  const after = alignNodes(canvas, new Set(['g', 'far']), 'x');
+  const at = (id: string): number => after.nodes.find((node) => node.id === id)!.x;
+
+  assert.equal(at('g') + 50, at('far') + 10);
+  assert.equal(at('in') - at('g'), 10);
+});
+
+test('distributing leaves equal gaps and keeps the ends', () => {
+  const canvas: Canvas = { nodes: [box('a', 0, 0, 10), box('b', 15, 0, 30), box('c', 100, 0, 10)], edges: [] };
+  const xs = distributeNodes(canvas, new Set(['a', 'b', 'c']), 'x').nodes.map((node) => node.x);
+
+  assert.deepEqual(xs, [0, 40, 100]);
+});
+
+test('spreading twice lands where spreading once did, even when the nodes overlap', () => {
+  const ids = new Set(['a', 'b', 'c', 'd']);
+  const canvas: Canvas = { nodes: [box('a', 116, 0, 11), box('b', 176, 0, 33), box('c', 134, 0, 189), box('d', 423, 0, 55)], edges: [] };
+  const once = distributeNodes(canvas, ids, 'x');
+
+  assert.deepEqual(distributeNodes(once, ids, 'x'), once);
 });

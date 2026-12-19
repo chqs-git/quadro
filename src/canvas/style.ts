@@ -31,8 +31,11 @@ export function fontRole(item: Styled): number {
 export const textAlign = (item: Styled): TextAlign =>
   ALIGNS.includes(item.textAlign as TextAlign) ? (item.textAlign as TextAlign) : 'left';
 
+// An image's text is a caption under it; anything else starts at the top.
+const defaultPlace = (item: Styled): VerticalAlign => (item.type === 'file' ? 'bottom' : 'start');
+
 export const verticalAlign = (item: Styled): VerticalAlign =>
-  VERTICAL_ALIGNS.includes(item.verticalAlign as VerticalAlign) ? (item.verticalAlign as VerticalAlign) : 'start';
+  VERTICAL_ALIGNS.includes(item.verticalAlign as VerticalAlign) ? (item.verticalAlign as VerticalAlign) : defaultPlace(item);
 
 const namedColor = (item: Styled, key: string): string | undefined =>
   typeof item[key] === 'string' && item[key] !== '' ? (item[key] as string) : undefined;
@@ -121,7 +124,7 @@ export const withOutlineColor = <T extends Styled>(item: T, color: string | unde
 export const withTextColor = <T extends Styled>(item: T, color: string | undefined): T => withKey(item, 'textColor', color, undefined);
 export const withFontRole = <T extends Styled>(item: T, role: number): T => withKey(item, 'font', FONT_ROLES[role], FONT_ROLES[0]);
 export const withAlign = <T extends Styled>(item: T, align: TextAlign): T => withKey(item, 'textAlign', align, 'left');
-export const withVerticalAlign = <T extends Styled>(item: T, align: VerticalAlign): T => withKey(item, 'verticalAlign', align, 'start');
+export const withVerticalAlign = <T extends Styled>(item: T, align: VerticalAlign): T => withKey(item, 'verticalAlign', align, defaultPlace(item));
 export const ROUTES = ['curved', 'square'] as const;
 export type Route = (typeof ROUTES)[number];
 export const route = (item: Styled): Route => (item.route === 'square' ? 'square' : 'curved');
