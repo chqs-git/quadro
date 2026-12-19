@@ -702,6 +702,7 @@
     elevateNodesOnSelect={false}
     nodesConnectable={!readOnly}
     nodesDraggable={!readOnly}
+    nodeDragThreshold={5}
     disableKeyboardA11y
     nodesFocusable={false}
     onlyRenderVisibleElements
