@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 // @ts-expect-error a plain .mjs served to agents, without types
 import { check, checkEdges, checkPlacement, render, renderHtml, SHAPES as CHECKER_SHAPES } from '../public/skill/check.mjs';
 import { SHAPES } from '../src/canvas/shapes.ts';
-import { existsSync, mkdtempSync, rmSync } from 'node:fs';
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 
@@ -164,9 +164,11 @@ test('a render with a broken Chrome keeps the page and still returns', () => {
   const previous = process.env.CHROME_PATH;
   process.env.CHROME_PATH = join(dir, 'no-such-chrome');
   try {
-    const problem = render({ nodes: [box('a', 0, 0)] }, join(dir, 'out.png'), dir);
+    writeFileSync(join(dir, 'pic.png'), 'PNG');
+    const image = { id: 'i', type: 'file', file: 'pic.png', x: 0, y: 0, width: 50, height: 50 };
+    const problem = render({ nodes: [box('a', 0, 0), image] }, join(dir, 'out.png'), dir);
     assert.match(problem, /could not draw the board/);
-    assert.ok(existsSync(join(dir, 'out.html')));
+    assert.ok(readFileSync(join(dir, 'out.html'), 'utf8').includes(`href="data:image/png;base64,${btoa('PNG')}"`));
   } finally {
     if (previous === undefined) delete process.env.CHROME_PATH;
     else process.env.CHROME_PATH = previous;
@@ -188,4 +190,21 @@ test('a narrow caption still warns about a wide word; a drawing in any fence ski
 
   assert.ok(caption.issues.some((issue: string) => issue.startsWith('a word is wider')));
   assert.ok(!drawing.issues.some((issue: string) => issue.startsWith('text overflows')));
+});
+
+test('the browser module renders a crop, tags nodes by id, and resolves images against a base or keeps data: URLs', async () => {
+  const source = readFileSync(new URL('../public/skill/board.mjs', import.meta.url), 'utf8');
+  assert.ok(!/^import|\bprocess\./m.test(source));
+
+  const group = { id: 'g', type: 'group', x: 0, y: 0, width: 400, height: 200 };
+  const image = (id: string, x: number, file: string) => ({ id, type: 'file', file, x, y: 20, width: 50, height: 50 });
+  const canvas = { nodes: [group, image('in', 20, 'my pic.png'), image('data', 100, 'data:image/png;base64,AA'), box('out', 900, 900)], edges: [{ id: 'e', fromNode: 'in', toNode: 'out' }] };
+  const page = renderHtml(canvas, { folder: 'https://host/files', group: 'g' });
+
+  assert.ok(page.includes('data-node-id="in"') && page.includes('data-node-id="g"'));
+  assert.ok(!page.includes('data-node-id="out"') && !page.includes('marker-end'));
+  assert.ok(page.includes('href="https://host/files/my%20pic.png"'));
+  assert.ok(renderHtml({ nodes: [image('h', 0, 'fig#1.png')] }, 'https://host/files').includes('href="https://host/files/fig%231.png"'));
+  assert.ok(page.includes('href="data:image/png;base64,AA"'));
+  assert.ok(renderHtml(canvas, { nodes: ['out'] }).includes('viewBox="860 860 '));
 });
