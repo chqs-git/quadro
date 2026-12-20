@@ -129,7 +129,7 @@ Built in, as `shape: "<name>"`: `decision`, `terminal`, `data`, `document`, `dat
 
 ## Check before you finish
 
-`check.mjs` beside this file checks, using the board's own theme:
+`check.mjs` beside this file checks (its pure, browser-safe half is `board.mjs`), using the board's own theme:
 
 - every text node's contrast and fit;
 - nodes that overlap, sit across a group's border, or cover a group's label;
@@ -138,10 +138,10 @@ Built in, as `shape: "<name>"`: `decision`, `terminal`, `data`, `document`, `dat
 Run it after each edit and fix everything it lists. With `--render`, it also draws the board to a PNG with the Chrome, Chromium or Edge already on the machine (or the one `CHROME_PATH` names): look at that image after every build, since the checker can't judge how the board reads.
 
 ```sh
-curl -fsSL <this site>/skill/check.mjs -o quadro-check.mjs
-node quadro-check.mjs board.canvas                       # every node and edge
-node quadro-check.mjs board.canvas id1 id2               # just these, and the edges touching them
-node quadro-check.mjs board.canvas --render board.png    # and draw it
+mkdir -p quadro && curl -fsSL <this site>/skill/check.mjs -o quadro/check.mjs && curl -fsSL <this site>/skill/board.mjs -o quadro/board.mjs
+node quadro/check.mjs board.canvas                       # every node and edge
+node quadro/check.mjs board.canvas id1 id2               # just these, and the edges touching them
+node quadro/check.mjs board.canvas --render board.png    # and draw it
 ```
 
 Each node line gives the contrast ratio, how full the node is, and the width × height the text needs; each flagged node or edge says what to change. It exits 1 while anything is flagged. Sizes are estimated for the default font, so leave a little room.
