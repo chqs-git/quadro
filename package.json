@@ -8,6 +8,7 @@
     "build": "npm run core && vite build && node scripts/brotli.js",
     "preview": "vite preview",
     "check": "svelte-check --tsconfig ./tsconfig.json",
+    "skill": "node scripts/skill.ts",
     "test": "npm run core && cargo test --workspace --quiet && node --test"
   },
   "devDependencies": {

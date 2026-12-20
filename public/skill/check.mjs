@@ -4,7 +4,7 @@ import { existsSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileS
 import { tmpdir } from 'node:os';
 import { delimiter, dirname, join, resolve as resolvePath } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
-import { check, checkEdges, checkPlacement, renderHtml } from './board.mjs';
+import { check, checkEdges, checkPlacement, inlineImages, renderHtml } from './board.mjs';
 
 export * from './board.mjs';
 
@@ -24,26 +24,17 @@ function findChrome() {
   return CHROMES.find(existsSync) ?? ON_PATH.flatMap((name) => dirs.map((dir) => join(dir, name))).find(existsSync);
 }
 
-const MIME = { png: 'image/png', jpg: 'image/jpeg', jpeg: 'image/jpeg', gif: 'image/gif', webp: 'image/webp', svg: 'image/svg+xml', avif: 'image/avif' };
-
-// Image nodes with their files as data: URLs, so the page shows them where file:// is blocked; a missing file keeps its path.
-export function inlineImages(canvas, folder) {
-  const inline = (node) => {
-    const mime = MIME[/\.([a-z]+)$/i.exec(node.file ?? '')?.[1].toLowerCase()];
-    if (node.type !== 'file' || !mime) return node;
-    try {
-      return { ...node, file: `data:${mime};base64,${readFileSync(resolvePath(folder, node.file)).toString('base64')}` };
-    } catch {
-      return node;
-    }
-  };
-
-  return { ...canvas, nodes: (canvas.nodes ?? []).map(inline) };
-}
+const readBeside = (folder) => (file) => {
+  try {
+    return readFileSync(resolvePath(folder, file));
+  } catch {
+    return null;
+  }
+};
 
 // Draws the board with headless Chrome; without one, leaves the page beside the png to open by hand.
-export function render(canvas, out, folder) {
-  const page = renderHtml(inlineImages(canvas, folder), { folder: pathToFileURL(folder).href });
+export async function render(canvas, out, folder) {
+  const page = renderHtml(await inlineImages(canvas, readBeside(folder)), { folder: pathToFileURL(folder).href });
   const keepPage = (why) => {
     const kept = out.replace(/\.png$/i, '') + '.html';
     writeFileSync(kept, page);
@@ -77,7 +68,7 @@ if (process.argv[1] && realpathSync(fileURLToPath(import.meta.url)) === realpath
   }
   const canvas = JSON.parse(readFileSync(file, 'utf8'));
   if (out) {
-    const problem = render(canvas, out, dirname(resolvePath(file)));
+    const problem = await render(canvas, out, dirname(resolvePath(file)));
     console.log(problem ?? `rendered ${out}`);
   }
   const results = check(canvas, ids);
