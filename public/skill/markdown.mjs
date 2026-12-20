@@ -3107,8 +3107,8 @@ var $ = new wr({
 	linkify: !0
 }), ai = $.renderer.rules.fence ?? (() => "");
 $.renderer.rules.fence = (e, t, n, r, i) => {
-	let { info: a, content: o } = e[t], s = a.trim().split(/\s+/)[0], { colors: c, styles: l, node: u } = r.board;
-	return s === "mermaid" ? `<pre class="diagram">${$.utils.escapeHtml(o)}</pre>` : (s === "chart" ? ii(o, l, c.length, Br(u ?? {}, c.length)) : null) ?? ai(e, t, n, r, i);
+	let { info: a, content: o } = e[t], s = a.trim().split(/\s+/)[0], { colors: c, styles: l, node: u } = r.board, d = Br(u ?? {}, c.length), f = (e) => $.utils.escapeHtml(JSON.stringify(e));
+	return s === "mermaid" ? `<pre class="diagram" data-colors="${f(c)}" data-look="${f(d)}">${$.utils.escapeHtml(o)}</pre>` : (s === "chart" ? ii(o, l, c.length, d) : null) ?? ai(e, t, n, r, i);
 };
 var oi = (e, t) => $.render(e, { board: t });
 export { oi as renderMarkdown };

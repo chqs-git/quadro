@@ -2,3 +2,4 @@ node_modules/
 dist/
 core-wasm/pkg/
 target/
+public/skill/diagram.js
