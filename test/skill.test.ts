@@ -1,8 +1,9 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 // @ts-expect-error a plain .mjs served to agents, without types
-import { check, checkEdges, checkPlacement, render, renderHtml, SHAPES as CHECKER_SHAPES } from '../public/skill/check.mjs';
+import { check, checkEdges, checkPlacement, inlineImages, render, renderHtml, SHAPES as CHECKER_SHAPES } from '../public/skill/check.mjs';
 import { SHAPES } from '../src/canvas/shapes.ts';
+import { bundle } from '../scripts/skill.ts';
 import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -159,14 +160,14 @@ test('the render page holds every node, shape and edge where the board puts them
   assert.ok(page.includes('>go</text>'));
 });
 
-test('a render with a broken Chrome keeps the page and still returns', () => {
+test('a render with a broken Chrome keeps the page and still returns', async () => {
   const dir = mkdtempSync(join(tmpdir(), 'quadro-test-'));
   const previous = process.env.CHROME_PATH;
   process.env.CHROME_PATH = join(dir, 'no-such-chrome');
   try {
     writeFileSync(join(dir, 'pic.png'), 'PNG');
     const image = { id: 'i', type: 'file', file: 'pic.png', x: 0, y: 0, width: 50, height: 50 };
-    const problem = render({ nodes: [box('a', 0, 0), image] }, join(dir, 'out.png'), dir);
+    const problem = await render({ nodes: [box('a', 0, 0), image] }, join(dir, 'out.png'), dir);
     assert.match(problem, /could not draw the board/);
     assert.ok(readFileSync(join(dir, 'out.html'), 'utf8').includes(`href="data:image/png;base64,${btoa('PNG')}"`));
   } finally {
@@ -193,8 +194,10 @@ test('a narrow caption still warns about a wide word; a drawing in any fence ski
 });
 
 test('the browser module renders a crop, tags nodes by id, and resolves images against a base or keeps data: URLs', async () => {
-  const source = readFileSync(new URL('../public/skill/board.mjs', import.meta.url), 'utf8');
-  assert.ok(!/^import|\bprocess\./m.test(source));
+  for (const file of ['board.mjs', 'markdown.mjs']) {
+    const source = readFileSync(new URL(`../public/skill/${file}`, import.meta.url), 'utf8');
+    assert.ok(!/^import(?! .* from '\.\/)|\bprocess\./m.test(source), `${file} reaches past the skill folder`);
+  }
 
   const group = { id: 'g', type: 'group', x: 0, y: 0, width: 400, height: 200 };
   const image = (id: string, x: number, file: string) => ({ id, type: 'file', file, x, y: 20, width: 50, height: 50 });
@@ -207,4 +210,29 @@ test('the browser module renders a crop, tags nodes by id, and resolves images a
   assert.ok(renderHtml({ nodes: [image('h', 0, 'fig#1.png')] }, 'https://host/files').includes('href="https://host/files/fig%231.png"'));
   assert.ok(page.includes('href="data:image/png;base64,AA"'));
   assert.ok(renderHtml(canvas, { nodes: ['out'] }).includes('viewBox="860 860 '));
+});
+
+test('text nodes draw their tables and charts, in the theme colours the page defines', () => {
+  const text = '| a | b |\n|---|---|\n| 1 | 2 |\n\n```chart\nmonth, signups:bar\nJan, 3\n```';
+  const page = renderHtml({ nodes: [node({ text, height: 300 })] });
+
+  assert.ok(page.includes('<td>1</td>'));
+  assert.ok(page.includes('<svg class="chart"') && page.includes('var(--slot-'));
+  assert.ok(page.includes('--slot-0:#1a1b26;'));
+});
+
+test('the skill markdown bundle is the one `npm run skill` builds from src', async () => {
+  const [built] = (await bundle(false)) as { output: { code: string }[] }[];
+
+  assert.equal(readFileSync(new URL('../public/skill/markdown.mjs', import.meta.url), 'utf8'), built.output[0].code, 'run `npm run skill`');
+});
+
+test('inlineImages base64s what `read` hands back, past one chunk, and keeps the path when it hands back null', async () => {
+  const big = Uint8Array.from({ length: 0x8000 + 3 }, (_, at) => at % 256);
+  const image = (id: string, file: string) => ({ id, type: 'file', file, x: 0, y: 0, width: 1, height: 1 });
+  const canvas = { nodes: [image('a', 'a.png'), image('b', 'gone.jpg'), image('c', 'notes.md')] };
+  const { nodes } = await inlineImages(canvas, async (file: string) => (file === 'a.png' ? big : null));
+
+  assert.equal(nodes[0].file, `data:image/png;base64,${Buffer.from(big).toString('base64')}`);
+  assert.deepEqual(nodes.slice(1), canvas.nodes.slice(1));
 });
