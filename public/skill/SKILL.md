@@ -84,7 +84,7 @@ Feb, 45, 40, 45
 - **`mermaid`** is any [Mermaid](https://mermaid.js.org) diagram, in the theme's colours and the node's font. Prefer nodes and edges for flows people will rearrange or animate; mermaid for the kinds they cannot draw. A syntax error shows in place of the drawing; check the diagram first with `npx mermaid@13 render file.mmd --format ascii`, which prints it or the error.
 - **Chart colours**: every chart and diagram in a node draws from the node's `chart` key: `"chart": { "colors": ["3", "5", "6"], "text": "4", "lines": "1" }`, all theme slots and all optional. `colors` is used in order, and a graph using fewer takes the first ones; left out, the theme's accents. `text` paints labels (default: the node's text), `lines` gridlines and edges (default: the theme's). Set it to colour a chart or diagram rather than adding styles.
 - `{{vars}}` work inside both, so a script can drive a chart.
-- Give the node the `transparent` style so the drawing sits on the board. The checker skips fit for these nodes, and `--render` draws charts but leaves mermaid as code.
+- Give the node the `transparent` style so the drawing sits on the board. The checker skips fit for these nodes, and `--render` draws both (mermaid only with `diagram.js` beside the checker).
 
 ## Edges
 
@@ -139,6 +139,7 @@ Run it after each edit and fix everything it lists. With `--render`, it also dra
 
 ```sh
 mkdir -p quadro && curl -fsSL <this site>/skill/check.mjs -o quadro/check.mjs && curl -fsSL <this site>/skill/board.mjs -o quadro/board.mjs && curl -fsSL <this site>/skill/markdown.mjs -o quadro/markdown.mjs
+curl -fsSL <this site>/skill/diagram.js -o quadro/diagram.js   # optional, 2.6 MB: draws mermaid in --render
 node quadro/check.mjs board.canvas                       # every node and edge
 node quadro/check.mjs board.canvas id1 id2               # just these, and the edges touching them
 node quadro/check.mjs board.canvas --render board.png    # and draw it

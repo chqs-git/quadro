@@ -17,11 +17,14 @@ markdown.renderer.rules.fence = (tokens, index, options, env, renderer) => {
   const language = info.trim().split(/\s+/)[0];
   const { colors, styles, node } = (env as { board: Board }).board;
 
-  if (language === 'mermaid') return `<pre class="diagram">${markdown.utils.escapeHtml(content)}</pre>`;
-  const chart = language === 'chart' ? chartSvg(content, styles, colors.length, chartLook(node ?? {}, colors.length)) : null;
+  const look = chartLook(node ?? {}, colors.length);
+  const data = (value: unknown): string => markdown.utils.escapeHtml(JSON.stringify(value));
+
+  if (language === 'mermaid') return `<pre class="diagram" data-colors="${data(colors)}" data-look="${data(look)}">${markdown.utils.escapeHtml(content)}</pre>`;
+  const chart = language === 'chart' ? chartSvg(content, styles, colors.length, look) : null;
 
   return chart ?? renderFence(tokens, index, options, env, renderer);
 };
 
-// A text node's markdown as the board draws it, charts in the page's `--slot-N` colours; mermaid stays code.
+// A text node's markdown as the board draws it, charts in the page's `--slot-N` colours; mermaid as code for diagram.js.
 export const renderMarkdown = (text: string, board: Board): string => markdown.render(text, { board });

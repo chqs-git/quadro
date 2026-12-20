@@ -5,7 +5,7 @@
   "scripts": {
     "core": "cargo build -p core-wasm --release --target wasm32-unknown-unknown --quiet && wasm-bindgen --target web --out-dir core-wasm/pkg target/wasm32-unknown-unknown/release/core_wasm.wasm",
     "dev": "npm run core && vite",
-    "build": "npm run core && vite build && node scripts/brotli.js",
+    "build": "npm run core && npm run skill && vite build && node scripts/brotli.js",
     "preview": "vite preview",
     "check": "svelte-check --tsconfig ./tsconfig.json",
     "skill": "node scripts/skill.ts",

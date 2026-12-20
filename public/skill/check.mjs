@@ -24,6 +24,9 @@ function findChrome() {
   return CHROMES.find(existsSync) ?? ON_PATH.flatMap((name) => dirs.map((dir) => join(dir, name))).find(existsSync);
 }
 
+// Mermaid's bundle, when it was downloaded beside this file; without it diagrams stay code.
+const diagramScript = () => readBeside(dirname(fileURLToPath(import.meta.url)))('diagram.js')?.toString();
+
 const readBeside = (folder) => (file) => {
   try {
     return readFileSync(resolvePath(folder, file));
@@ -34,7 +37,7 @@ const readBeside = (folder) => (file) => {
 
 // Draws the board with headless Chrome; without one, leaves the page beside the png to open by hand.
 export async function render(canvas, out, folder) {
-  const page = renderHtml(await inlineImages(canvas, readBeside(folder)), { folder: pathToFileURL(folder).href });
+  const page = renderHtml(await inlineImages(canvas, readBeside(folder)), { folder: pathToFileURL(folder).href, diagramScript: diagramScript() });
   const keepPage = (why) => {
     const kept = out.replace(/\.png$/i, '') + '.html';
     writeFileSync(kept, page);
@@ -48,7 +51,7 @@ export async function render(canvas, out, folder) {
   writeFileSync(html, page);
   const [, width, height] = /width="(\d+)" height="(\d+)"/.exec(page);
   try {
-    execFileSync(chrome, ['--headless=new', '--disable-gpu', '--hide-scrollbars', '--force-device-scale-factor=1', `--window-size=${width},${height}`, `--screenshot=${resolvePath(out)}`, pathToFileURL(html).href], { stdio: 'ignore', timeout: 60_000 });
+    execFileSync(chrome, ['--headless=new', '--virtual-time-budget=15000', '--disable-gpu', '--hide-scrollbars', '--force-device-scale-factor=1', `--window-size=${width},${height}`, `--screenshot=${resolvePath(out)}`, pathToFileURL(html).href], { stdio: 'ignore', timeout: 60_000 });
     return null;
   } catch (error) {
     return keepPage(`${chrome} could not draw the board (${error.code ?? error.signal ?? `exit ${error.status}`})`);

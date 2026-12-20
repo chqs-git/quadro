@@ -196,7 +196,7 @@ test('a narrow caption still warns about a wide word; a drawing in any fence ski
 test('the browser module renders a crop, tags nodes by id, and resolves images against a base or keeps data: URLs', async () => {
   for (const file of ['board.mjs', 'markdown.mjs']) {
     const source = readFileSync(new URL(`../public/skill/${file}`, import.meta.url), 'utf8');
-    assert.ok(!/^import(?! .* from '\.\/)|\bprocess\./m.test(source), `${file} reaches past the skill folder`);
+    assert.ok(!/^import(?! .* from '\.\/[\w.-]+\.mjs';$)|\bimport\(|\bprocess\./m.test(source), `${file} reaches past the skill folder`);
   }
 
   const group = { id: 'g', type: 'group', x: 0, y: 0, width: 400, height: 200 };
@@ -230,9 +230,30 @@ test('the skill markdown bundle is the one `npm run skill` builds from src', asy
 test('inlineImages base64s what `read` hands back, past one chunk, and keeps the path when it hands back null', async () => {
   const big = Uint8Array.from({ length: 0x8000 + 3 }, (_, at) => at % 256);
   const image = (id: string, file: string) => ({ id, type: 'file', file, x: 0, y: 0, width: 1, height: 1 });
-  const canvas = { nodes: [image('a', 'a.png'), image('b', 'gone.jpg'), image('c', 'notes.md')] };
-  const { nodes } = await inlineImages(canvas, async (file: string) => (file === 'a.png' ? big : null));
+  const canvas = { nodes: [image('a', 'a.png'), image('b', 'gone.jpg'), image('c', 'broken.gif'), image('d', 'notes.md')] };
+  const read = (file: string) => {
+    if (file === 'broken.gif') throw new Error('unreadable');
+    return file === 'a.png' ? Promise.resolve(big.buffer) : null;
+  };
+  const { nodes } = await inlineImages(canvas, read);
 
   assert.equal(nodes[0].file, `data:image/png;base64,${Buffer.from(big).toString('base64')}`);
   assert.deepEqual(nodes.slice(1), canvas.nodes.slice(1));
+});
+
+test('a mermaid node carries its colours for diagram.js, which is inlined only when a node needs it', () => {
+  const canvas = { nodes: [node({ text: '```mermaid\nflowchart LR\n  A --> B\n```' })] };
+  const page = renderHtml(canvas, { diagramScript: 'draw("</script>")' });
+
+  assert.match(page, /<pre class="diagram" data-colors="\[&quot;#1a1b26&quot;/);
+  assert.ok(page.includes('<script>draw("<\\/script>")</script>'));
+  assert.ok(!renderHtml({ nodes: [node({ text: 'plain' })] }, { diagramScript: 'draw()' }).includes('draw()'));
+});
+
+test('theme colours reach the page and mermaid as full hex, short hex expanded and anything else gray', () => {
+  const theme = { colors: ['#111', '#7aa2f7', 'red', '#414868', '#c0caf5'] };
+  const page = renderHtml({ theme, nodes: [node({ text: '```mermaid\nflowchart LR\n  A --> B\n```' })] });
+
+  assert.ok(page.includes('--slot-0:#111111;--slot-1:#7aa2f7;--slot-2:#808080;'));
+  assert.ok(page.includes('data-colors="[&quot;#111111&quot;,&quot;#7aa2f7&quot;,&quot;#808080&quot;'));
 });

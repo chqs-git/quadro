@@ -522,9 +522,9 @@ function base64(bytes) {
 export async function inlineImages(canvas, read) {
   const inline = async (node) => {
     const mime = MIME[/\.([a-z]+)$/i.exec(node.file ?? '')?.[1].toLowerCase()];
-    const bytes = node.type === 'file' && mime ? await read(node.file) : null;
+    const bytes = node.type === 'file' && mime ? await Promise.resolve().then(() => read(node.file)).catch(() => null) : null;
 
-    return bytes ? { ...node, file: `data:${mime};base64,${base64(bytes)}` } : node;
+    return bytes ? { ...node, file: `data:${mime};base64,${base64(new Uint8Array(bytes))}` } : node;
   };
 
   return { ...canvas, nodes: await Promise.all((canvas.nodes ?? []).map(inline)) };
@@ -560,9 +560,12 @@ const edgeLook = (edge, styles) => {
 
 // A standalone page that draws the board: close to the app's look, exact in where things sit.
 // `folder` is the URL images resolve against; `group` and `nodes` crop to that group's contents and those ids.
+// `diagramScript` is diagram.js's text, inlined when a node has mermaid so the page draws it with no fetch.
 export function renderHtml(canvas, options = {}) {
-  const { folder = '.', group, nodes: ids } = typeof options === 'string' ? { folder: options } : options;
+  const { folder = '.', group, nodes: ids, diagramScript } = typeof options === 'string' ? { folder: options } : options;
   const colors = themeColors(canvas);
+  // As #rrggbb(aa) for CSS and mermaid's colour maths alike; anything else, gray.
+  const slots = colors.map((color) => (/^#[0-9a-f]{3}$/i.test(color) ? color.replace(/[0-9a-f]/gi, '$&$&') : /^#(?:[0-9a-f]{6}|[0-9a-f]{8})$/i.test(color) ? color : '#808080'));
   const styles = themeStyles(canvas);
   const every = canvas.nodes ?? [];
   const frame = every.find((node) => node.type === 'group' && node.id === group);
@@ -610,7 +613,7 @@ export function renderHtml(canvas, options = {}) {
     const ink = css(over(resolve(colors, look, 'textColor', TEXT), background));
     const caption = node.verticalAlign === 'bottom';
     const justify = { center: 'center', bottom: 'flex-start' }[node.verticalAlign] ?? 'flex-start';
-    const text = node.type === 'text' ? renderMarkdown(node.text ?? '', { colors, styles, node: look }) : escape(node.file ?? node.url ?? '');
+    const text = node.type === 'text' ? `<div>${renderMarkdown(node.text ?? '', { colors: slots, styles, node: look })}</div>` : escape(node.file ?? node.url ?? '');
     const y = caption ? node.y + node.height : node.y;
 
     return `${shape}<foreignObject x="${node.x}" y="${y}" width="${node.width}" height="${caption ? 400 : node.height}"><div xmlns="http://www.w3.org/1999/xhtml" class="text" style="color:${ink};text-align:${node.textAlign ?? 'left'};justify-content:${justify}">${text}</div></foreignObject>`;
@@ -633,10 +636,10 @@ export function renderHtml(canvas, options = {}) {
 
   return `<!doctype html><meta charset="utf-8"><style>
 html,body{margin:0;background:${css(background)}}
-body{${colors.map((color, slot) => `--slot-${slot}:${color};`).join('')}}
+body{${slots.map((color, slot) => `--slot-${slot}:${color};`).join('')}}
 body>svg{display:block;font-family:system-ui,-apple-system,'Segoe UI',sans-serif}
 .text{box-sizing:border-box;height:100%;padding:${PAD_Y}px ${PAD_X}px;display:flex;flex-direction:column;overflow-wrap:anywhere;font:${BASE}px/${LINE} 'JetBrains Mono',ui-monospace,monospace}
-.text>:first-child{margin-top:0}
+.text :first-child{margin-top:0}
 .text pre,.text code{font-family:inherit;color:var(--slot-3)}
 .text pre{white-space:pre-wrap}
 .text pre.diagram{opacity:.5}
@@ -644,6 +647,8 @@ body>svg{display:block;font-family:system-ui,-apple-system,'Segoe UI',sans-serif
 .text td,.text th{border:1px solid var(--slot-1);padding:2px 6px}
 .text a{color:var(--slot-1)}
 .text svg.chart{display:block;width:100%;height:auto}
+.text pre.failed{opacity:1;color:var(--slot-4)}
+.text .diagram svg{display:block;height:auto;margin:0 auto}
 </style>
 <svg xmlns="http://www.w3.org/2000/svg" width="${Math.ceil(width * scale)}" height="${Math.ceil(height * scale)}" viewBox="${left} ${top} ${width} ${height}">
 ${drawnNodes.map((markup, at) => `<g data-node-id="${escape(ordered[at].id)}">${markup}</g>`).join('\n')}
@@ -655,5 +660,5 @@ for (const path of document.querySelectorAll('path[data-fit]')) {
   const box = path.getBBox();
   path.setAttribute('transform', 'translate(' + x + ' ' + y + ') scale(' + w / (box.width || 1) + ' ' + h / (box.height || 1) + ') translate(' + -box.x + ' ' + -box.y + ')');
 }
-</script>`;
+</script>${diagramScript && drawnNodes.some((markup) => markup.includes('class="diagram"')) ? `\n<script>${diagramScript.replace(/<\/script/gi, '<\\/script')}</script>` : ''}`;
 }
