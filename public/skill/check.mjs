@@ -4,7 +4,7 @@ import { existsSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileS
 import { tmpdir } from 'node:os';
 import { delimiter, dirname, join, resolve as resolvePath } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
-import { check, checkEdges, checkPlacement, inlineImages, renderHtml } from './board.mjs';
+import { check, checkEdges, checkPlacement, groupContents, inlineImages, renderHtml } from './board.mjs';
 
 export * from './board.mjs';
 
@@ -36,8 +36,9 @@ const readBeside = (folder) => (file) => {
 };
 
 // Draws the board with headless Chrome; without one, leaves the page beside the png to open by hand.
-export async function render(canvas, out, folder) {
-  const page = renderHtml(await inlineImages(canvas, readBeside(folder)), { folder: pathToFileURL(folder).href, diagramScript: diagramScript() });
+// `crop` is renderHtml's `group` and `nodes`, to draw part of the board.
+export async function render(canvas, out, folder, crop = {}) {
+  const page = renderHtml(await inlineImages(canvas, readBeside(folder)), { folder: pathToFileURL(folder).href, diagramScript: diagramScript(), ...crop });
   const keepPage = (why) => {
     const kept = out.replace(/\.png$/i, '') + '.html';
     writeFileSync(kept, page);
@@ -64,14 +65,23 @@ if (process.argv[1] && realpathSync(fileURLToPath(import.meta.url)) === realpath
   const args = process.argv.slice(2);
   const renderAt = args.indexOf('--render');
   const out = renderAt === -1 ? null : args.splice(renderAt, 2)[1];
-  const [file, ...ids] = args;
-  if (!file || (renderAt !== -1 && !out)) {
-    console.error('usage: node check.mjs board.canvas [id ...] [--render out.png]');
+  const groupAt = args.indexOf('--group');
+  const group = groupAt === -1 ? undefined : args.splice(groupAt, 2)[1];
+  const [file, ...picked] = args;
+  if (!file || (renderAt !== -1 && !out) || (groupAt !== -1 && !group)) {
+    console.error('usage: node check.mjs board.canvas [id ...] [--group id] [--render out.png]');
     process.exit(2);
   }
   const canvas = JSON.parse(readFileSync(file, 'utf8'));
+  const members = group === undefined ? [] : groupContents(canvas, group);
+  if (!members) {
+    console.error(`no group ${group} in ${file}`);
+    process.exit(2);
+  }
+  const ids = [...picked, ...members];
+  if (group !== undefined) console.log(`group ${group}: ${members.slice(1).join(' ') || 'empty'}`);
   if (out) {
-    const problem = await render(canvas, out, dirname(resolvePath(file)));
+    const problem = await render(canvas, out, dirname(resolvePath(file)), { group, nodes: picked.length > 0 ? picked : undefined });
     console.log(problem ?? `rendered ${out}`);
   }
   const results = check(canvas, ids);

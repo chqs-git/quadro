@@ -70,3 +70,18 @@ export async function removeFile(root: FileSystemDirectoryHandle, path: string):
 
   await folder?.removeEntry(name);
 }
+
+// Every file under `from` into `to`, folders and all. A file `to` already has is kept and named in the result.
+export async function copyTree(from: FileSystemDirectoryHandle, to: FileSystemDirectoryHandle, prefix = ''): Promise<string[]> {
+  const kept: string[] = [];
+
+  for await (const [name, handle] of from.entries()) {
+    const path = `${prefix}${name}`;
+
+    if (handle.kind === 'directory') kept.push(...(await copyTree(handle as FileSystemDirectoryHandle, await to.getDirectoryHandle(name, { create: true }), `${path}/`)));
+    else if (await fileExists(to, name)) kept.push(path);
+    else await writeFile(to, name, await (handle as FileSystemFileHandle).getFile());
+  }
+
+  return kept;
+}

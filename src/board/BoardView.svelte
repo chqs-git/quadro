@@ -11,6 +11,7 @@
   import { boardVars, dataFiles, loadDataVars } from './vars.ts';
   import BoardCanvas from './BoardCanvas.svelte';
   import ConflictNotice from './ConflictNotice.svelte';
+  import SaveTab from './SaveTab.svelte';
 
   interface Props {
     home: Home;
@@ -20,9 +21,12 @@
     trail?: string[];
     onopenboard: (id: string, from: string[]) => void;
     oncopy?: () => void;
+    fresh?: boolean;
+    onnamed?: () => void;
+    onhome?: (home: Home) => void;
   }
 
-  let { home, boardId, readOnly = false, trail = [], onclose, onopenboard, oncopy }: Props = $props();
+  let { home, boardId, readOnly = false, trail = [], onclose, onopenboard, oncopy, fresh = false, onnamed, onhome }: Props = $props();
 
   const CODE_FONT_ROLE = 1;
 
@@ -134,9 +138,14 @@
         ondownload={download}
         onimport={importChosen}
         {oncopy}
+        naming={fresh}
+        {onnamed}
         {notify}
       />
     </SvelteFlowProvider>
+    {#if home.kind === 'browser' && !readOnly && onhome}
+      <SaveTab {home} {session} {onhome} />
+    {/if}
     <ConflictNotice {session} />
     {#if notice}
       <button class="notice" title="Dismiss" transition:fly={{ y: 8, duration: 200 }} onclick={() => (notice = '')}>{notice}</button>

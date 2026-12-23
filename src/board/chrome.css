@@ -149,6 +149,16 @@ input:focus-visible {
   overflow-y: auto;
 }
 
+/* Search's matches on the board; the one it is on stands out. */
+::highlight(search) {
+  background-color: var(--selected);
+}
+
+::highlight(search-current) {
+  background-color: var(--accent);
+  color: var(--bg);
+}
+
 /* A password drawn as dots in a text field: macOS turns off dead keys and accents in a real password field. */
 .chrome-secret {
   -webkit-text-security: disc;

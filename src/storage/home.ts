@@ -1,4 +1,5 @@
-import { readSavedHome, saveHome, forgetHome } from './savedHome.ts';
+import { readSavedHome, saveHome } from './savedHome.ts';
+import { copyTree } from './files.ts';
 
 export type HomeKind = 'folder' | 'browser';
 
@@ -19,8 +20,9 @@ export const canPickFolder = (): boolean => typeof window.showDirectoryPicker ==
 export async function restoreHome(): Promise<Restored> {
   const saved = await readSavedHome().catch(() => null);
 
-  if (saved === 'browser') return { state: 'open', home: await openBrowserStorage() };
-  if (!saved) return { state: 'choose' };
+  // A first visit starts on a board in the browser; the board offers a folder from there.
+  if (saved === 'browser' || !saved) return { state: 'open', home: await openBrowserStorage() };
+  if (saved === 'unchosen') return { state: 'choose' };
 
   if ((await saved.queryPermission(READ_WRITE)) === 'granted') {
     return { state: 'open', home: { kind: 'folder', root: saved } };
@@ -29,14 +31,21 @@ export async function restoreHome(): Promise<Restored> {
   return { state: 'reconnect', folder: saved };
 }
 
-export async function pickFolder(): Promise<Home> {
+async function chooseFolder(): Promise<Home> {
   if (!window.showDirectoryPicker) throw new Error('this browser cannot open a folder');
 
-  const root = await window.showDirectoryPicker({ id: 'quadro', ...READ_WRITE });
-  await saveHome(root);
-
-  return { kind: 'folder', root };
+  return { kind: 'folder', root: await window.showDirectoryPicker({ id: 'quadro', ...READ_WRITE }) };
 }
+
+export async function pickFolder(): Promise<Home> {
+  const home = await chooseFolder();
+  await saveHome(home.root);
+
+  return home;
+}
+
+// A folder the browser's boards were copied into becomes home only once the user switches to it.
+export const adoptFolder = (home: Home): Promise<void> => saveHome(home.root);
 
 export async function reconnectFolder(folder: FileSystemDirectoryHandle): Promise<Home> {
   if ((await folder.requestPermission(READ_WRITE)) !== 'granted') throw new Error('permission was not granted');
@@ -52,4 +61,11 @@ export async function openBrowserStorage(): Promise<Home> {
   return { kind: 'browser', root };
 }
 
-export const leaveHome = (): Promise<void> => forgetHome();
+export const leaveHome = (): Promise<void> => saveHome('unchosen');
+
+// The browser's boards and files copied into a folder the user picks, which becomes home. The browser keeps its copy.
+export async function moveToFolder(from: Home): Promise<{ home: Home; kept: string[] }> {
+  const home = await chooseFolder();
+
+  return { home, kept: await copyTree(from.root, home.root) };
+}

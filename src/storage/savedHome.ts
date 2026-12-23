@@ -1,4 +1,5 @@
-export type SavedHome = FileSystemDirectoryHandle | 'browser';
+// 'unchosen' is a home given up on purpose: the next visit asks, where a first visit starts in the browser.
+export type SavedHome = FileSystemDirectoryHandle | 'browser' | 'unchosen';
 
 const DATABASE = 'quadro';
 const HANDLES = 'handles';
@@ -48,9 +49,6 @@ export async function saveHome(home: SavedHome): Promise<void> {
   await inStore(HANDLES, 'readwrite', (store) => store.put(home, KEY));
 }
 
-export async function forgetHome(): Promise<void> {
-  await inStore(HANDLES, 'readwrite', (store) => store.delete(KEY));
-}
 
 export const readShareKeys = async (board: string): Promise<ShareKeys | null> =>
   (await inStore<ShareKeys | undefined>(SHARES, 'readonly', (store) => store.get(board))) ?? null;

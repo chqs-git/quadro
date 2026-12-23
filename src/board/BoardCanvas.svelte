@@ -2,6 +2,7 @@
   import { untrack } from 'svelte';
   import {
     SvelteFlow,
+    ViewportPortal,
     Background,
     ConnectionMode,
     useSvelteFlow,
@@ -27,8 +28,9 @@
     ungroup,
     type Added,
   } from '../canvas/edits.ts';
-  import { enclosingGroups, joiningGroup, withDescendants } from '../canvas/groups.ts';
+  import { emptiedGroups, enclosingGroups, joiningGroup, leavingGroup, scaledInside, withDescendants } from '../canvas/groups.ts';
   import { withFont, withFontAdded } from '../canvas/palette.ts';
+  import { fade } from 'svelte/transition';
   import { applyEffects, freshId, setFonts, themePanel } from '../core.ts';
   import type { Effect, Value } from '../script/api.ts';
   import { newScriptEngine, scriptsOf, type Commit, type ScriptEngine } from '../script/engine.ts';
@@ -55,6 +57,7 @@
   import ScriptPanel from './ScriptPanel.svelte';
   import ScriptPanels from './ScriptPanels.svelte';
   import ContextMenu, { type MenuItem } from './ContextMenu.svelte';
+  import SearchBar from './SearchBar.svelte';
   import NamePrompt from './NamePrompt.svelte';
 
   interface Props {
@@ -70,10 +73,12 @@
     ondownload: () => void;
     onimport: (files: File[]) => void;
     oncopy?: () => void;
+    naming?: boolean;
+    onnamed?: () => void;
     notify: (message: string, forMs?: number) => void;
   }
 
-  let { root, session, theme, vars, data, path, agents, onboards, onopenboard, ondownload, onimport, oncopy, notify }: Props = $props();
+  let { root, session, theme, vars, data, path, agents, onboards, onopenboard, ondownload, onimport, oncopy, naming, onnamed, notify }: Props = $props();
 
   const nodeTypes: NodeTypes = { text: TextNode, file: FileNode, link: LinkNode, group: GroupNode };
   const edgeTypes: EdgeTypes = { canvas: CanvasEdge };
@@ -86,7 +91,10 @@
   const FOCUS_MS = 800;
   const MIN_ZOOM = 0.05;
   // A bare number is read as pixels; a percentage is of the window.
-  const FOCUS_PADDING = '15%';
+  const FOCUS_PADDING: `${number}%` = '15%';
+  const MATCH_PADDING: `${number}%` = '35%';
+  // Search dims the board with one veil between the nodes and the matches lifted over it: per-node opacity repaints every node each frame.
+  const MATCH_LIFT = 100_000;
   const FOCUS_MAX_ZOOM = 1.5;
   const ZOOM_STEP = 1.15;
   // How far a Shift drag goes before it picks the axis it is locked to.
@@ -107,6 +115,13 @@
   let edges: FlowEdge[] = $state.raw(toFlowEdges(untrack(() => session.canvas), untrack(() => theme.colors.length), untrack(() => theme.styles), []));
   let freshNodeId: string | null = $state(null);
   let dropTargetId: string | null = $state(null);
+  let labelling: string | null = $state(null);
+  let leavingId: string | null = $state(null);
+  let fading: Set<string> = $state.raw(new Set());
+  let search: { summons: number; redraws: number; found: string | null; matches: Set<string> } | null = $state(null);
+  let scaling: { from: Rect; inside: CanvasNode[]; key: string } | null = null;
+  // As chrome.css's --slow, which the fade's transition uses.
+  const FADE_MS = matchMedia('(prefers-reduced-motion: reduce)').matches ? 0 : 200;
   // Held ⌘ or Ctrl turns a left drag from a pan into drawing a node.
   let drawing = $state(false);
   let shift = $state(false);
@@ -139,7 +154,18 @@
     const canvas = session.canvas;
     const slotCount = theme.colors.length;
 
-    nodes = toFlowNodes(canvas, untrack(() => nodes));
+    const going = fading;
+    const found = search?.found;
+    const matches = search?.matches;
+    const classOf = (id: string): string =>
+      ['nokey', going.has(id) && 'fading', found === id && 'found', matches?.has(id) && 'match'].filter(Boolean).join(' ');
+
+    nodes = toFlowNodes(canvas, untrack(() => nodes)).map((node) => ({
+      ...node,
+      class: classOf(node.id),
+      // A group lifted would lift its children with it, matches or not; it is ringed over the veil instead.
+      zIndex: matches?.has(node.id) && node.type !== 'group' ? (node.zIndex ?? 0) + MATCH_LIFT : node.zIndex,
+    }));
     edges = toFlowEdges(canvas, slotCount, theme.styles, untrack(() => edges));
     untrack(() => layer.keep(new Set([...canvas.nodes, ...canvas.edges].map((item) => item.id))));
 
@@ -263,11 +289,65 @@
     return rects;
   }
 
-  function commitGeometry(): void {
+  function commitGeometry(rects: Map<string, Rect> = currentRects()): void {
     dropTargetId = null;
+    leavingId = null;
+    applyAndFade((canvas) => placeNodes(canvas, rects));
+  }
 
-    const rects = currentRects();
-    session.apply((canvas) => placeNodes(canvas, rects));
+  // A group the edit leaves empty fades, then goes in the same undo step as the edit.
+  function applyAndFade(edit: (canvas: Canvas) => Canvas): void {
+    const before = session.canvas.nodes;
+    const key = `emptying:${Date.now()}`;
+    session.apply(edit, key);
+
+    const ids = emptiedGroups(before, session.canvas.nodes);
+    if (ids.length === 0) return;
+
+    fading = new Set([...fading, ...ids]);
+    const timer = setTimeout(() => {
+      fadeTimers.delete(timer);
+      fading = new Set([...fading].filter((id) => !ids.includes(id)));
+
+      // An undo or a drop back in during the fade fills the group again, and it stays.
+      const holding = new Set(enclosingGroups(session.canvas.nodes).values());
+      const empty = ids.filter((id) => !holding.has(id) && session.canvas.nodes.some((node) => node.id === id));
+      if (empty.length > 0) session.apply((canvas) => removeElements(canvas, new Set(empty), new Set()), key);
+      session.settle();
+    }, FADE_MS);
+    fadeTimers.add(timer);
+  }
+
+  const fadeTimers = new Set<ReturnType<typeof setTimeout>>();
+  $effect(() => () => fadeTimers.forEach(clearTimeout));
+
+  function startResize(id: string): void {
+    const group = session.canvas.nodes.find((node) => node.id === id && node.type === 'group');
+    if (!group) return;
+
+    const inside = withDescendants(session.canvas.nodes, new Set([id]));
+    scaling = { from: group, inside: session.canvas.nodes.filter((node) => node.id !== id && inside.has(node.id)), key: `resize:${id}:${Date.now()}` };
+  }
+
+  // Into the document as it goes, one undo step: the flow redraws the children from there, so nothing fights the resizer.
+  function resize(id: string, size: Rect): void {
+    const internal = flow.getInternalNode(id);
+    if (!scaling || !internal) return;
+
+    // The resizer reports against the group's parent; the document is absolute.
+    const parent = { x: internal.internals.positionAbsolute.x - internal.position.x, y: internal.internals.positionAbsolute.y - internal.position.y };
+    const to = { ...size, x: parent.x + size.x, y: parent.y + size.y };
+    const landed = scaledInside(scaling.inside, scaling.from, to);
+    landed.set(id, to);
+    session.apply((canvas) => placeNodes(canvas, landed), scaling.key);
+  }
+
+  function endResize(): void {
+    // A node resized past its group's edge has not left it the way a drag does, so nothing fades.
+    if (!scaling) return session.apply((canvas) => placeNodes(canvas, currentRects()));
+
+    scaling = null;
+    session.settle();
   }
 
   function startDrag(dragged: readonly FlowNode[]): void {
@@ -337,8 +417,7 @@
         if (rect) rects.set(id, { ...rect, x: rect.x - back.x, y: rect.y - back.y });
       }
 
-      dropTargetId = null;
-      session.apply((canvas) => placeNodes(canvas, rects));
+      commitGeometry(rects);
       nodes = toFlowNodes(session.canvas, nodes);
     });
   }
@@ -347,7 +426,10 @@
     const rects = currentRects();
     const placed = session.canvas.nodes.map((node) => ({ ...node, ...rects.get(node.id) }));
 
-    dropTargetId = joiningGroup(placed, new Set(dragged.map((node) => node.id)), committedParents);
+    const ids = new Set(dragged.map((node) => node.id));
+    dropTargetId = joiningGroup(placed, ids, committedParents);
+
+    leavingId = dropTargetId === null ? leavingGroup(placed, ids, committedParents) : null;
   }
 
   provideBoard({
@@ -366,6 +448,15 @@
     get dropTargetId() {
       return dropTargetId;
     },
+    get labelling() {
+      return labelling;
+    },
+    get leavingId() {
+      return leavingId;
+    },
+    get fading() {
+      return fading;
+    },
     get readOnly() {
       return readOnly;
     },
@@ -375,8 +466,12 @@
     layer,
     setNodeText: (id, text) => session.apply((canvas) => setNodeText(canvas, id, text)),
     setGroupLabel: (id, label) => session.apply((canvas) => setGroupLabel(canvas, id, label)),
+    editLabel: (id) => (labelling = id),
     setEdgeLabel: (id, label) => session.apply((canvas) => setEdgeLabel(canvas, id, label)),
-    commitGeometry,
+    commitGeometry: () => commitGeometry(),
+    startResize,
+    resize,
+    endResize,
     openBoard: (id) => onopenboard(id),
   });
 
@@ -407,8 +502,8 @@
 
   const viewportCenter = (): { x: number; y: number } => toFlow({ x: window.innerWidth / 2, y: window.innerHeight / 2 });
 
-  function boundsOfSelection(): Rect | null {
-    const rects = nodes.filter((node) => node.selected).map((node) => flow.getInternalNode(node.id)).filter((node) => node !== undefined).map(absoluteRect);
+  function boundsOf(ids: ReadonlySet<string>): Rect | null {
+    const rects = [...ids].map((id) => flow.getInternalNode(id)).filter((node) => node !== undefined).map(absoluteRect);
     if (rects.length === 0) return null;
 
     const { x, y, width, height } = enclosing(rects);
@@ -416,10 +511,10 @@
     return { x: x - GROUP_PADDING, y: y - GROUP_PADDING, width: width + GROUP_PADDING * 2, height: height + GROUP_PADDING * 2 };
   }
 
-  function createGroup(): void {
-    const rect = boundsOfSelection() ?? centredAt(viewportCenter(), NEW_GROUP_SIZE);
+  function createGroup(ids: ReadonlySet<string>, at: { x: number; y: number } = viewportCenter()): void {
+    const rect = boundsOf(ids) ?? centredAt(at, NEW_GROUP_SIZE);
 
-    createNode({
+    labelling = createNode({
       type: 'group',
       x: Math.round(rect.x),
       y: Math.round(rect.y),
@@ -445,7 +540,7 @@
     const chosen = new Set(removedNodes.map((node) => node.id));
     const edgeIds = new Set(removedEdges.map((edge) => edge.id));
 
-    session.apply((canvas) => removeElements(canvas, withDescendants(canvas.nodes, chosen), edgeIds));
+    applyAndFade((canvas) => removeElements(canvas, withDescendants(canvas.nodes, chosen), edgeIds));
   }
 
   // Applied, then picked up: what a paste or a duplicate adds is what is selected after.
@@ -474,7 +569,7 @@
   }
 
   // None given frames the whole board. From the document, so a node added in the same write counts.
-  function frame(ids: readonly string[], ms: number): void {
+  function frame(ids: readonly string[], ms: number, padding: `${number}%` = FOCUS_PADDING): void {
     const chosen = session.canvas.nodes
       .filter((node) => ids.length === 0 || ids.includes(node.id))
       .map((node) => {
@@ -485,11 +580,37 @@
       });
     if (chosen.length === 0) return;
 
-    const view = getViewportForBounds(enclosing(chosen), window.innerWidth, window.innerHeight, MIN_ZOOM, FOCUS_MAX_ZOOM, FOCUS_PADDING);
+    const view = getViewportForBounds(enclosing(chosen), window.innerWidth, window.innerHeight, MIN_ZOOM, FOCUS_MAX_ZOOM, padding);
     void flow.setViewport(view, { duration: ms });
   }
 
   const focusOn = (ids: ReadonlySet<string>): void => frame([...ids], FOCUS_MS);
+
+  // Wide enough to cover the window at the furthest zoom out, wherever the board is panned.
+  const veil = $derived.by(() => {
+    if (!search || search.matches.size === 0) return null;
+
+    const reach = Math.max(window.innerWidth, window.innerHeight) / MIN_ZOOM;
+    const all = session.canvas.nodes.length > 0 ? enclosing(session.canvas.nodes) : { x: 0, y: 0, width: 0, height: 0 };
+
+    return { x: all.x - reach, y: all.y - reach, width: all.width + reach * 2, height: all.height + reach * 2 };
+  });
+
+  const matchedGroups = $derived(veil ? session.canvas.nodes.filter((node) => node.type === 'group' && search?.matches.has(node.id)) : []);
+
+  // As a CSS variable, not state: chrome drawn on the board divides by it to keep its size on screen.
+  let canvasElement: HTMLDivElement;
+  const trackZoom = (zoom: number): void => canvasElement.style.setProperty('--zoom', String(zoom));
+
+  function showFound(id: string | null, matches: readonly string[]): void {
+    if (!search) return;
+
+    search.matches = new Set(matches);
+    if (id === search.found) return;
+
+    search.found = id;
+    if (id) frame([id], FOCUS_MS, MATCH_PADDING);
+  }
 
   // svelte-flow 2.0's own zoomIn holds a stale store and never moves; setZoom reads the live one.
   const zoomBy = (factor: number): void => void flow.setZoom(flow.getViewport().zoom * factor, { duration: VIEW_MS });
@@ -540,13 +661,22 @@
   function nodeMenu(event: MouseEvent, id: string): void {
     event.preventDefault();
 
+    const isGroup = session.canvas.nodes.some((node) => node.id === id && node.type === 'group');
+    const chosen = selectedNodeIds.has(id) ? selectedNodeIds : new Set([id]);
     const items: MenuItem[] = [
+      ...(readOnly ? [] : [{ label: 'group', run: () => createGroup(chosen) }]),
+      ...(readOnly || !isGroup
+        ? []
+        : [
+            { label: 'rename', run: () => (labelling = id) },
+            { label: 'ungroup', run: () => session.apply((canvas) => removeElements(canvas, new Set([id]), new Set())) },
+          ]),
       { label: 'copy', run: () => void copyToClipboard(copyNodes(session.canvas, new Set([id]))) },
       ...(readOnly ? [] : [{ label: 'duplicate', run: () => addAndSelect((canvas) => duplicateNodes(canvas, new Set([id]))) }]),
       { label: 'focus', run: () => focusOn(new Set([id])) },
       { label: 'copy node id', run: () => void copyToClipboard(id) },
     ];
-    if (!readOnly && committedParents.has(id)) items.push({ label: 'remove from group', run: () => session.apply((canvas) => ungroup(canvas, id)) });
+    if (!readOnly && committedParents.has(id)) items.push({ label: 'remove from group', run: () => applyAndFade((canvas) => ungroup(canvas, id)) });
 
     menu = { x: event.clientX, y: event.clientY, items };
   }
@@ -563,6 +693,7 @@
       ...screen,
       items: [
         { label: 'new node', run: () => createTextNode(centredAt(at, NEW_NODE_SIZE)) },
+        { label: 'new group', run: () => createGroup(new Set(), at) },
         { label: 'new board', run: () => (draft = { ...screen, at }) },
         {
           label: 'paste',
@@ -633,6 +764,7 @@
 
     if (command && key === 'c' && chosen.size > 0) void copyToClipboard(copyNodes(session.canvas, chosen));
     else if (command && key === 'a') selectAll();
+    else if (command && key === 'f') search = { summons: (search?.summons ?? 0) + 1, redraws: search?.redraws ?? 0, found: search?.found ?? null, matches: search?.matches ?? new Set() };
     else if (!command && key === 'f') focusOn(chosen);
     else if (!command && (key === '=' || key === '+')) zoomBy(ZOOM_STEP);
     else if (!command && key === '-') zoomBy(1 / ZOOM_STEP);
@@ -641,7 +773,7 @@
     else if (command && key === 'z') session.undo();
     else if (command && key === 'y') session.redo();
     else if (command && key === 'd' && chosen.size > 0) addAndSelect((canvas) => duplicateNodes(canvas, chosen));
-    else if (command && key === 'g' && chosen.size > 0) createGroup();
+    else if (command && key === 'g' && chosen.size > 0) createGroup(chosen);
     else if (!command && ARROWS[event.key] && chosen.size > 0) {
       const step = event.shiftKey ? NUDGE.far : NUDGE.step;
       const [dx, dy] = ARROWS[event.key];
@@ -685,6 +817,7 @@
 
 <!-- svelte-ignore a11y_no_static_element_interactions -->
 <div
+  bind:this={canvasElement}
   class="canvas"
   class:drawing
   class:read-only={readOnly}
@@ -726,10 +859,39 @@
     onnodeclick={({ node }) => clickNode(node.id)}
     onnodecontextmenu={({ event, node }) => nodeMenu(event, node.id)}
     onpanecontextmenu={({ event }) => paneMenu(event)}
+    onmove={(_, viewport) => trackZoom(viewport.zoom)}
+    onmoveend={(_, viewport) => {
+      trackZoom(viewport.zoom);
+      if (search) search.redraws++;
+    }}
   >
     <Background bgColor="var(--slot-0)" patternColor="var(--slot-2)" />
+    <ViewportPortal target="front">
+      {#if veil}
+        <div
+          class="veil"
+          style:left="{veil.x}px"
+          style:top="{veil.y}px"
+          style:width="{veil.width}px"
+          style:height="{veil.height}px"
+          style:z-index={MATCH_LIFT - 1}
+          transition:fade={{ duration: 200 }}
+        ></div>
+      {/if}
+      {#each matchedGroups as group (group.id)}
+        <div
+          class="group-hit"
+          class:current={search?.found === group.id}
+          style:left="{group.x}px"
+          style:top="{group.y}px"
+          style:width="{group.width}px"
+          style:height="{group.height}px"
+          style:z-index={MATCH_LIFT}
+        ></div>
+      {/each}
+    </ViewportPortal>
   </SvelteFlow>
-  <Toolbar {root} {session} {path} {agents} {onopenboard} {onboards} {ondownload} {onimport} {oncopy} />
+  <Toolbar {root} {session} {path} {agents} {onopenboard} {onboards} {ondownload} {onimport} {oncopy} {naming} {onnamed} />
   {#if !readOnly}
     <Palette bind:panel />
   {/if}
@@ -746,6 +908,9 @@
   {/if}
   {#if guide}
     <div class="guide" class:horizontal={guide.horizontal} style:top={guide.horizontal ? `${guide.at}px` : undefined} style:left={guide.horizontal ? undefined : `${guide.at}px`}></div>
+  {/if}
+  {#if search}
+    <SearchBar nodes={session.canvas.nodes} {vars} redraws={search.redraws} summons={search.summons} onfound={showFound} onclose={() => (search = null)} />
   {/if}
   {#if sweep}
     <div
@@ -816,6 +981,31 @@
     left: 0;
     width: auto;
     height: 1px;
+  }
+  .veil {
+    position: absolute;
+    background: color-mix(in srgb, var(--bg) 75%, transparent);
+    pointer-events: none;
+  }
+  .group-hit {
+    position: absolute;
+    box-sizing: border-box;
+    border: calc(1px / var(--zoom, 1)) solid var(--accent);
+    border-radius: var(--radius);
+    pointer-events: none;
+  }
+  .group-hit.current {
+    border-width: calc(2px / var(--zoom, 1));
+  }
+  /* Divided by the zoom, so the current match stays ringed when the board is zoomed far out. */
+  .canvas :global(.svelte-flow__node.found) {
+    outline: calc(2px / var(--zoom, 1)) solid var(--accent);
+    outline-offset: calc(var(--space-1) / var(--zoom, 1));
+    border-radius: var(--radius-s);
+  }
+  .canvas :global(.svelte-flow__node.fading) {
+    opacity: 0;
+    transition: opacity var(--slow) var(--ease);
   }
   .sweep {
     position: fixed;

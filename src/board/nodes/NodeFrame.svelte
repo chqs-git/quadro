@@ -27,11 +27,12 @@
     translucent?: boolean;
     bare?: boolean;
     emphasized?: boolean;
+    receding?: boolean;
     children: Snippet;
     outside?: Snippet;
   }
 
-  let { node, width, height, selected, translucent = false, bare = false, emphasized = false, children, outside }: Props = $props();
+  let { node, width, height, selected, translucent = false, bare = false, emphasized = false, receding = false, children, outside }: Props = $props();
 
   const board = useBoard();
   const SIDES: { side: Side; position: Position }[] = [
@@ -41,17 +42,20 @@
     { side: 'left', position: Position.Left },
   ];
   const OUTLINE_WIDTH = 2;
-  const TRANSLUCENT_PERCENT = 45;
+  // Matches the skill renderer's group, so a group reads as a frame, not a node.
+  const TRANSLUCENT_PERCENT = 15;
+  const TRANSLUCENT_OUTLINE_PERCENT = 50;
+  const GROUP_RADIUS = 8;
   const MIN_SIZE = 20;
 
   const boxWidth = $derived(width ?? node.width);
   const boxHeight = $derived(height ?? node.height);
   const slotCount = $derived(board.theme.colors.length);
-  const fade = (color: string): string =>
-    translucent ? `color-mix(in srgb, ${color} ${TRANSLUCENT_PERCENT}%, transparent)` : color;
+  const fade = (color: string, percent = TRANSLUCENT_PERCENT): string =>
+    translucent ? `color-mix(in srgb, ${color} ${percent}%, transparent)` : color;
   const look = $derived(styled(node, board.theme.styles));
   const fill = $derived(bare ? 'none' : fade(tinted(paint(look.color, SECONDARY, slotCount, look.colorHex, opacityOf(look, 'color')), look.colorTint, slotCount)));
-  const outline = $derived(fade(paint(outlineColor(look), PRIMARY, slotCount, look.outlineColorHex, opacityOf(look, 'outlineColor'))));
+  const outline = $derived(fade(paint(outlineColor(look), PRIMARY, slotCount, look.outlineColorHex, opacityOf(look, 'outlineColor')), TRANSLUCENT_OUTLINE_PERCENT));
   const ink = $derived(paint(textColor(look), TEXT, slotCount, look.textColorHex, opacityOf(look, 'textColor')));
   const stroke = $derived(OUTLINE_WIDTH * strokeScale(node));
   const font = $derived(fontOfRole(board.theme, fontRole(node)));
@@ -96,6 +100,7 @@
   bind:this={frame}
   class="frame"
   class:emphasized
+  class:receding
   class:pixel={board.theme.pixelFonts.has(font)}
   style:color={ink}
   style:font-family={fontStack(font)}
@@ -133,6 +138,7 @@
         y={stroke / 2}
         width={Math.max(0, boxWidth - stroke)}
         height={Math.max(0, boxHeight - stroke)}
+        rx={translucent ? GROUP_RADIUS : 0}
         style:fill={bare ? 'none' : 'var(--node-fill)'}
         stroke={outline}
         stroke-width={stroke}
@@ -146,7 +152,16 @@
   {@render outside?.()}
 </div>
 
-<NodeResizer isVisible={selected && !board.readOnly} keepAspectRatio={board.shift} minWidth={MIN_SIZE} minHeight={MIN_SIZE} color="var(--slot-1)" onResizeEnd={() => board.commitGeometry()} />
+<NodeResizer
+  isVisible={selected && !board.readOnly}
+  keepAspectRatio={board.shift}
+  minWidth={MIN_SIZE}
+  minHeight={MIN_SIZE}
+  color="var(--slot-1)"
+  onResizeStart={() => board.startResize(node.id)}
+  onResize={(_, size) => board.resize(node.id, size)}
+  onResizeEnd={() => board.endResize()}
+/>
 {#each SIDES as { side, position } (side)}
   <Handle id={side} type="source" {position} />
 {/each}
@@ -160,6 +175,10 @@
   }
   .emphasized {
     transform: scale(1.04);
+  }
+  /* The way out mirrors the way in: the group a node is leaving draws back. */
+  .receding {
+    transform: scale(0.97);
   }
   .pixel {
     -webkit-font-smoothing: none;

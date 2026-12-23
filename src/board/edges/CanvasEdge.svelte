@@ -112,7 +112,7 @@
     <BaseEdge path={geometry.path} {style} {markerStart} {markerEnd} />
   </g>
   {#if label || editing}
-    <EdgeLabel x={geometry.labelX} y={geometry.labelY}>
+    <EdgeLabel x={geometry.labelX} y={geometry.labelY} transparent class="edge-tag">
       <div bind:this={tag} style:opacity>
         <div class="label" {@attach editOnDoubleClick}>
           {#if editing}
@@ -127,10 +127,14 @@
 {/if}
 
 <style>
+  /* Svelte Flow's own label box goes: the tag is a rounded fill, half way to the background and opaque, so the line stops under it. */
+  :global(.svelte-flow__edge-label.edge-tag) {
+    padding: 0;
+  }
   .label {
-    padding: 2px 6px;
-    border-radius: 4px;
-    background: var(--slot-0);
+    padding: 2px var(--space-2);
+    border-radius: var(--radius-s);
+    background: color-mix(in srgb, var(--slot-2) 50%, var(--slot-0));
     color: var(--slot-4);
     font-size: 12px;
   }
