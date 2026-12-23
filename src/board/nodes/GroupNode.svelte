@@ -9,20 +9,20 @@
   let { id, data, width, height, selected }: NodeProps<FlowNode> = $props();
 
   const board = useBoard();
-  let editing = $state(false);
+  const editing = $derived(board.labelling === id);
 
   function commit(label: string): void {
-    editing = false;
+    board.editLabel(null);
 
     if (label !== (data.node.label ?? '')) board.setGroupLabel(id, label);
   }
 </script>
 
-<NodeFrame node={data.node} {width} {height} selected={selected ?? false} translucent emphasized={board.dropTargetId === id}>
+<NodeFrame node={data.node} {width} {height} selected={selected ?? false} translucent emphasized={board.dropTargetId === id} receding={board.leavingId === id}>
   {#snippet children()}{/snippet}
   {#snippet outside()}
     <!-- svelte-ignore a11y_no_static_element_interactions -->
-    <div class="label" ondblclick={() => (editing = !board.readOnly)}>
+    <div class="label" ondblclick={() => !board.readOnly && board.editLabel(id)}>
       {#if editing}
         <InPlaceEditor value={data.node.label ?? ''} multiline={false} oncommit={commit} />
       {:else}

@@ -50,7 +50,7 @@ export function toFlowEdges(canvas: Canvas, slotCount: number, styles: readonly 
   const selected = selectedIds(previous);
 
   return canvas.edges.map((edge) => {
-    const look = styled(edge, styles);
+    const look = styled(edge, styles, null);
     // A line is all outline, so a style draws it in its outline colour unless the edge names its own.
     const key = edge.color === undefined && look.outlineColor !== undefined ? 'outlineColor' : 'color';
     const color = paint(look[key], TEXT, slotCount, look[hexKey(key)], opacityOf(look, key));

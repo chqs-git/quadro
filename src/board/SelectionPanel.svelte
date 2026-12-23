@@ -38,7 +38,7 @@
 
 <svelte:window onpointerdowncapture={closeOnPressAway} onkeydown={(event) => event.key === 'Escape' && (picking = false)} />
 
-<aside class="chrome-panel selection" aria-label="Arrange selection" transition:fly={{ x: -8, duration: 150 }}>
+<aside class="chrome-panel selection" aria-label="Arrange selection" in:fly={{ x: -8, duration: 150 }}>
   <div class="group">
     <span class="label">style</span>
     <div class="anchor">

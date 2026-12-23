@@ -2,6 +2,7 @@
   import { crumbs, shownName } from '../start/spaces.ts';
   import { fly, scale } from 'svelte/transition';
   import Icon from './Icon.svelte';
+  import NamePrompt from './NamePrompt.svelte';
   import { allowEditing, isLocked, publishBoard, setSharePassword, sharedEditLink, sharedLink, stopEditing, stopSharing } from '../storage/share.ts';
   import type { BoardSession, SaveStatus } from './session.svelte.ts';
   import { renameBoard } from '../storage/boards.ts';
@@ -20,13 +21,18 @@
     onimport: (files: File[]) => void;
     // A shared board's viewer: in place of going back to boards.
     oncopy?: () => void;
+    // A board just made: it opens asking for its name.
+    naming?: boolean;
+    onnamed?: () => void;
   }
 
-  let { root, session, path, agents, onopenboard, onboards, ondownload, onimport, oncopy }: Props = $props();
+  let { root, session, path, agents, onopenboard, onboards, ondownload, onimport, oncopy, naming = false, onnamed }: Props = $props();
 
   type Popup = 'page' | 'agents' | 'share';
 
   const COPIED_MS = 1500;
+  // Under the title, where the page popup opens.
+  const NAME_PROMPT = { x: 12, y: 52 };
 
   // A saved board says nothing: the dot is enough.
   const STATUS_TEXT: Record<SaveStatus, string> = {
@@ -53,27 +59,35 @@
   let renameError = $state('');
 
   // An inner board keeps its parent's prefix, so the name typed is the one the crumbs show.
-  async function rename(event: KeyboardEvent & { currentTarget: HTMLInputElement }): Promise<void> {
-    if (event.key === 'Escape') return void (renaming = false);
-    const name = event.currentTarget.value.trim();
-    if (event.key !== 'Enter' || name.length === 0) return;
-
+  async function renameTo(name: string): Promise<string | null> {
     const from = session.id;
     const parent = parentOf(session.canvas);
     const to = parent ? innerId(parent, name) : name;
-    if (to === from) return void (popup = null);
+    if (to === from) return null;
 
     try {
       await session.flush();
       await renameBoard(root, from, to);
       await moveShare(root, from, to);
-      popup = null;
       // The same board under a new name: it takes the old one's place in the trail.
       onopenboard(to, trail.slice(0, -1));
+
+      return null;
     } catch (error) {
-      renameError = (error as Error).message;
+      return (error as Error).message;
     }
   }
+
+  async function rename(event: KeyboardEvent & { currentTarget: HTMLInputElement }): Promise<void> {
+    if (event.key === 'Escape') return void (renaming = false);
+    const name = event.currentTarget.value.trim();
+    if (event.key !== 'Enter' || name.length === 0) return;
+
+    renameError = (await renameTo(name)) ?? '';
+    if (!renameError) popup = null;
+  }
+
+  let namingError = $state('');
 
   const focus = (element: HTMLInputElement): void => {
     element.focus();
@@ -250,6 +264,16 @@
       moment and one is lost.
     </p>
   </div>
+{/if}
+
+{#if naming && !session.readOnly}
+  <NamePrompt
+    x={NAME_PROMPT.x}
+    y={NAME_PROMPT.y}
+    hint={namingError || 'Name this board'}
+    onname={async (name) => !(namingError = (await renameTo(name)) ?? '')}
+    onclose={() => onnamed?.()}
+  />
 {/if}
 
 <input

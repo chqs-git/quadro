@@ -14,7 +14,7 @@
 
   interface Props {
     home: Home;
-    onopen: (boardId: string) => void;
+    onopen: (boardId: string, fresh?: boolean) => void;
     onswitch: () => void;
   }
 
@@ -65,11 +65,12 @@
     }
   }
 
-  const create = (): Promise<void> =>
+  // Asked for, the board opens asking its name; the first board of an empty list just opens.
+  const create = (asked = true): Promise<void> =>
     run(async () => {
       const id = await createBoard(home.root);
       if (group) await moveToGroup(home.root, id, group);
-      onopen(id);
+      onopen(id, asked);
     });
 
   // `null` takes the boards out of their group. A group shown and emptied by the move is followed to where its boards went.
@@ -98,7 +99,7 @@
     run(async () => {
       await refresh();
       loading = false;
-      if (boards.length === 0) await create();
+      if (boards.length === 0) await create(false);
     });
   });
 
@@ -220,7 +221,7 @@
         />
         </div>
       {/each}
-      {#if !loading}<BoardTile label="New board" onopen={create} />{/if}
+      {#if !loading}<BoardTile label="New board" onopen={() => create()} />{/if}
     </div>
     {/key}
 

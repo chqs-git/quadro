@@ -4,7 +4,7 @@ import { readFileSync } from 'node:fs';
 import { loadCoreSync, format, boardOfLink } from '../src/core.ts';
 import { boardTree } from '../src/start/boardTree.ts';
 import { alignNodes, distributeNodes, placeNodes, removeElements, setEdgeLabel } from '../src/canvas/edits.ts';
-import { enclosingGroups, joiningGroup, withDescendants } from '../src/canvas/groups.ts';
+import { emptiedGroups, enclosingGroups, joiningGroup, leavingGroup, scaledInside, withDescendants } from '../src/canvas/groups.ts';
 import { UndoHistory } from '../src/board/history.ts';
 import type { Canvas, CanvasNode } from '../src/canvas/types.ts';
 
@@ -117,6 +117,9 @@ test('a style paints a node until the node says otherwise', async () => {
 
   assert.deepEqual(styled({ id: 'a', style: 'ghost' }, styles), { color: '3', colorOpacity: 0, id: 'a', style: 'ghost' });
   assert.equal(styled({ style: 'ghost', color: '1' }, styles).color, '1');
+  const withDefault: { name: string }[] = [...styles, { name: 'default', color: '6' } as { name: string }];
+  assert.equal(styled({ id: 'b' } as { id: string; color?: string }, withDefault).color, '6');
+  assert.equal(styled({ id: 'e' } as { id: string; color?: string }, withDefault, null).color, undefined);
   assert.deepEqual(withStyle({ id: 'a', color: '1', colorHex: '#fff', textColorOpacity: 40 }, 'ghost'), { id: 'a', style: 'ghost' });
   assert.equal(lookSlot(styles[0], 'color', 2), null);
   assert.deepEqual(withLookSlot(styles[0], 'color', 5), { name: 'ghost', color: '5' });
@@ -174,4 +177,25 @@ test('spreading twice lands where spreading once did, even when the nodes overla
   const once = distributeNodes(canvas, ids, 'x');
 
   assert.deepEqual(distributeNodes(once, ids, 'x'), once);
+});
+
+test('a drag out of a group is leaving it, one into a nested group is not, and an emptied group is found', () => {
+  const group = { id: 'g', type: 'group', x: 0, y: 0, width: 400, height: 400 } as const;
+  const inner = { id: 'i', type: 'group', x: 200, y: 200, width: 150, height: 150 } as const;
+  const node = { id: 'n', type: 'text', text: '', x: 20, y: 20, width: 50, height: 50 } as const;
+  const parents = enclosingGroups([group, inner, node]);
+
+  assert.equal(leavingGroup([group, inner, { ...node, x: 500 }], new Set(['n']), parents), 'g');
+  assert.equal(leavingGroup([group, inner, { ...node, x: 250, y: 250 }], new Set(['n']), parents), null);
+  assert.deepEqual(emptiedGroups([group, node], [group, { ...node, x: 500 }]), ['g']);
+  assert.deepEqual(emptiedGroups([group], [group]), []);
+});
+
+test('a group scaled to twice its size takes what is inside along', () => {
+  const scaled = scaledInside([{ id: 'n', x: 110, y: 120, width: 20, height: 30 }], { x: 100, y: 100, width: 100, height: 100 }, { x: 50, y: 100, width: 200, height: 100 });
+
+  assert.deepEqual(scaled.get('n'), { x: 70, y: 120, width: 40, height: 30 });
+
+  const shrunk = scaledInside([{ id: 'n', x: 0, y: 0, width: 20, height: 10 }], { x: 0, y: 0, width: 1000, height: 1000 }, { x: 0, y: 0, width: 20, height: 20 });
+  assert.deepEqual(shrunk.get('n'), { x: 0, y: 0, width: 20, height: 10 });
 });

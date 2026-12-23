@@ -48,8 +48,9 @@ const PAINT_KEYS = ['color', 'outlineColor', 'textColor'];
 export const LOOK_KEYS = [...PAINT_KEYS.flatMap((key) => [key, `${key}Hex`, `${key}Opacity`]), 'colorTint'];
 
 // The node's own keys win over its style's.
-export function styled<T extends Styled>(item: T, styles: readonly { name: string }[]): T {
-  const style = styles.find((style) => style.name === item.style);
+// A node with no style wears the theme's `default`, so editing that style reaches it; an edge passes `null` and keeps its own look.
+export function styled<T extends Styled>(item: T, styles: readonly { name: string }[], unstyled: string | null = 'default'): T {
+  const style = styles.find((style) => style.name === (item.style ?? unstyled));
   if (!style) return item;
 
   const { name: _name, ...look } = style;

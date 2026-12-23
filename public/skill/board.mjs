@@ -67,9 +67,9 @@ export function themeStyles(canvas) {
   return styles.filter((style, at) => styles.findIndex((other) => other.name === style.name) === at);
 }
 
-// The node's own keys win over its style's.
-export function styled(node, styles) {
-  const { name: _name, ...look } = styles.find((style) => style.name === node.style) ?? {};
+// The node's own keys win over its style's; a node with none wears `default`, an edge passes `null` and keeps its own look.
+export function styled(node, styles, unstyled = 'default') {
+  const { name: _name, ...look } = styles.find((style) => style.name === (node.style ?? unstyled)) ?? {};
 
   return { ...look, ...node };
 }
@@ -389,8 +389,8 @@ export function edgeGeometry(edge, from, to) {
   return { ...ends, ...(edge.route === 'square' ? square(ends.from, ends.to) : bezier(ends.from, ends.to)) };
 }
 
-// CanvasEdge's .label (12px UI sans, 2px 6px padding) and GroupNode's (20px, above the top-left corner, 4px under it).
-const EDGE_LABEL = { size: 12, padX: 6, padY: 2 };
+// CanvasEdge's .label (12px UI sans, 2px 8px padding) and GroupNode's (20px, above the top-left corner, 4px under it).
+const EDGE_LABEL = { size: 12, padX: 8, padY: 2 };
 const GROUP_LABEL = { size: 20, gap: 4, minWidth: 80 };
 const UI_LINE = 1.2;
 
@@ -517,6 +517,14 @@ function base64(bytes) {
   return btoa(binary);
 }
 
+// A group's ids and those of every node inside its rectangle, nested groups' contents too.
+export function groupContents(canvas, id) {
+  const group = (canvas.nodes ?? []).find((node) => node.type === 'group' && node.id === id);
+  if (!group) return null;
+
+  return [id, ...canvas.nodes.filter((node) => node !== group && contains(group, node)).map((node) => node.id)];
+}
+
 // Image nodes with their files as data: URLs, for frames that block file://. `read(file)` gives the bytes, sync or
 // async, or null to keep the path.
 export async function inlineImages(canvas, read) {
@@ -553,7 +561,7 @@ function nodeOutline(node) {
 }
 
 const edgeLook = (edge, styles) => {
-  const look = styled(edge, styles);
+  const look = styled(edge, styles, null);
 
   return { look, key: edge.color === undefined && look.outlineColor !== undefined ? 'outlineColor' : 'color' };
 };
@@ -595,7 +603,7 @@ export function renderHtml(canvas, options = {}) {
     const look = styled(node, styles);
     const group = node.type === 'group';
     const fill = group ? { ...fillOf(colors, look), a: fillOf(colors, look).a * 0.15 } : fillOf(colors, look);
-    const outline = resolve(colors, look, 'outlineColor', 1);
+    const outline = group ? { ...resolve(colors, look, 'outlineColor', 1), a: resolve(colors, look, 'outlineColor', 1).a * 0.5 } : resolve(colors, look, 'outlineColor', 1);
     const stroke = STROKE_PX[[1, 2, 3].indexOf(node.strokeWidth) === -1 ? 1 : node.strokeWidth - 1];
     const dash = { dashed: '8 6', dotted: '2 4' }[node.lineStyle] ?? '';
     const paint = `fill="${css(fill)}" stroke="${css(outline)}" stroke-width="${stroke}" stroke-dasharray="${dash}"`;
@@ -629,7 +637,7 @@ export function renderHtml(canvas, options = {}) {
     const line = `<path d="${geometry.d}" fill="none" stroke="${color}" stroke-width="${width}" stroke-dasharray="${dash}"${ends}/>`;
     if (!edge.label) return marker + line;
     const box = edgeLabelBox(edge.label, geometry.label);
-    const label = `<rect x="${box.x}" y="${box.y}" width="${box.width}" height="${box.height}" rx="4" fill="${css(background)}"/><text x="${geometry.label.x}" y="${geometry.label.y}" font-size="${EDGE_LABEL.size}" text-anchor="middle" dominant-baseline="central" fill="${css(rgba(colors[TEXT]))}">${escape(edge.label)}</text>`;
+    const label = `<rect x="${box.x}" y="${box.y}" width="${box.width}" height="${box.height}" rx="4" fill="${css(over({ ...rgba(colors[SECONDARY]), a: 0.5 }, background))}"/><text x="${geometry.label.x}" y="${geometry.label.y}" font-size="${EDGE_LABEL.size}" text-anchor="middle" dominant-baseline="central" fill="${css(rgba(colors[TEXT]))}">${escape(edge.label)}</text>`;
 
     return marker + line + label;
   });

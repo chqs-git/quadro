@@ -1,7 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 // @ts-expect-error a plain .mjs served to agents, without types
-import { check, checkEdges, checkPlacement, inlineImages, render, renderHtml, SHAPES as CHECKER_SHAPES } from '../public/skill/check.mjs';
+import { check, checkEdges, checkPlacement, groupContents, inlineImages, render, renderHtml, SHAPES as CHECKER_SHAPES } from '../public/skill/check.mjs';
 import { SHAPES } from '../src/canvas/shapes.ts';
 import { bundle } from '../scripts/skill.ts';
 import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
@@ -210,6 +210,8 @@ test('the browser module renders a crop, tags nodes by id, and resolves images a
   assert.ok(renderHtml({ nodes: [image('h', 0, 'fig#1.png')] }, 'https://host/files').includes('href="https://host/files/fig%231.png"'));
   assert.ok(page.includes('href="data:image/png;base64,AA"'));
   assert.ok(renderHtml(canvas, { nodes: ['out'] }).includes('viewBox="860 860 '));
+  assert.deepEqual(groupContents(canvas, 'g'), ['g', 'in', 'data']);
+  assert.equal(groupContents(canvas, 'in'), null);
 });
 
 test('text nodes draw their tables and charts, in the theme colours the page defines', () => {

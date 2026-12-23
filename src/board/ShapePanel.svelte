@@ -251,7 +251,7 @@
   </svg>
 {/snippet}
 
-<aside class="chrome-panel shape" aria-label="Configure" transition:fly={{ x: -8, duration: 150 }}>
+<aside class="chrome-panel shape" aria-label="Configure" in:fly={{ x: -8, duration: 150 }}>
   {#snippet colorChip(row: ColorRow, paintOf: Paint)}
     <span class="label">{row}</span>
     <div class="anchor">

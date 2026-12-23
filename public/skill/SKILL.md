@@ -27,7 +27,7 @@ Every node has `id` (16 hex chars, unique), `type`, `x`, `y`, `width`, `height`.
 | `text` | `text`: markdown |
 | `file` | `file`: path in the board folder; `.png .jpg .gif .webp .svg .avif` draw as images. An image's `text` is a caption under it unless `verticalAlign` puts it over the picture |
 | `link` | `url`; `/s/<board>` opens another board |
-| `group` | `label`; nodes inside its rectangle belong to it |
+| `group` | `label`; nodes inside its rectangle belong to it: see **Groups** |
 
 Style keys (leave a key out for its default):
 
@@ -41,6 +41,12 @@ Style keys (leave a key out for its default):
 | `verticalAlign` | `"start"`, `"center"`, `"bottom"` (bottom = caption under the node) |
 | `shape` | see **Shapes** |
 | `sides` | 3 or more: a regular polygon |
+
+## Groups
+
+A group is a labelled frame, drawn faintly behind the nodes. Nothing lists its members: a node belongs to the smallest group whose rectangle holds it whole, so groups nest. To move a group, move it and everything inside by the same amount; to take a node out, move it fully outside. Use groups for areas of a board (a service's parts, a phase, a team), not around a single node.
+
+To read one group, check and draw only what it holds: `node quadro/check.mjs board.canvas --group <id> --render group.png` prints the ids inside it, checks those, and crops the picture to the group.
 
 ## Styles
 
@@ -107,7 +113,7 @@ Enough to place things without guessing:
 
 - **Anchors** sit on the side at its offset. A curve leaves each end straight out of its side, its control point half the gap to the other end away (at least ~6√gap px when the other end is behind it), so it needs room in front of each side.
 - **A square route** steps 20 px out of each side, then turns at the middle.
-- **An edge label** is centred on the curve's midpoint (the corner or middle of a square route): 12 px UI sans, 2 px × 6 px padding, about 7 px per character plus 12, and 19 px tall, on the board's background.
+- **An edge label** is centred on the curve's midpoint (the corner or middle of a square route): 12 px UI sans, 2 px × 8 px padding, about 7 px per character plus 16, and 19 px tall, on a rounded, opaque fill half way between slot 2 and the background.
 - **A group label** sits above the group's top-left corner, 20 px sans, about 28 px tall and 12 px per character. Keep anything else out of that strip: leave 40 px above a group, not just the gap you leave between nodes.
 - **A caption** (`verticalAlign: "bottom"`) hangs under its node, about 40 px per line, so leave that room below it and do not end an edge on its bottom side.
 
@@ -142,6 +148,7 @@ mkdir -p quadro && curl -fsSL <this site>/skill/check.mjs -o quadro/check.mjs &&
 curl -fsSL <this site>/skill/diagram.js -o quadro/diagram.js   # optional, 2.6 MB: draws mermaid in --render
 node quadro/check.mjs board.canvas                       # every node and edge
 node quadro/check.mjs board.canvas id1 id2               # just these, and the edges touching them
+node quadro/check.mjs board.canvas --group <id>          # one group and everything inside it
 node quadro/check.mjs board.canvas --render board.png    # and draw it
 ```
 
